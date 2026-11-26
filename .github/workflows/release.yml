@@ -1,0 +1,73 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+      - run: npm --prefix apps/ui ci --no-audit --no-fund
+      - name: Verify
+        shell: pwsh
+        run: .\scripts\verify.ps1
+      - name: Require updater key
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) { throw "Set TAURI_SIGNING_PRIVATE_KEY." }
+          $config = Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          if ($config.plugins.updater.pubkey -like "REPLACE_*") { throw "Set plugins.updater.pubkey." }
+          if ("v$($config.version)" -ne "${{ github.ref_name }}") { throw "Tag does not match tauri.conf.json version." }
+      - name: Build signed NSIS
+        shell: pwsh
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
+      - name: Normalize asset name
+        shell: pwsh
+        run: |
+          $asset = Get-ChildItem "target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $asset) { throw "NSIS installer not found" }
+          $safeName = $asset.Name -replace ' ', '.'
+          if ($safeName -ne $asset.Name) {
+            Rename-Item -LiteralPath $asset.FullName -NewName $safeName
+            Rename-Item -LiteralPath "$($asset.FullName).sig" -NewName "$safeName.sig"
+          }
+      - name: Generate latest.json
+        shell: pwsh
+        run: |
+          $config = Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          $asset = Get-ChildItem "target/release/bundle/nsis" -Filter "*-setup.exe" | Sort-Object Name | Select-Object -First 1
+          if (-not $asset) { throw "NSIS installer not found" }
+          $signature = "$($asset.FullName).sig"
+          if (-not (Test-Path -LiteralPath $signature)) { throw "Updater signature missing" }
+          $notes = if (Test-Path "RELEASE_NOTES.md") { Get-Content "RELEASE_NOTES.md" -Raw -Encoding UTF8 } else { "" }
+          .\scripts\release-latest-json.ps1 -Version $config.version -Tag "${{ github.ref_name }}" -AssetPath $asset.FullName -SignaturePath $signature -OutputPath latest.json -Notes $notes
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: TMZ Studio ${{ github.ref_name }}
+          body_path: RELEASE_NOTES.md
+          files: |
+            latest.json
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/nsis/*-setup.exe.sig
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

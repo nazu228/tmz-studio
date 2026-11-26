@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TMZ Studio",
+  "version": "1.1.6",
+  "identifier": "com.nazu228.tmzstudio",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../apps/ui/dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/nazu228/tmz-studio/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERBM0MxRTFCQjhDRjE0MDQKUldRRUZNKzRHeDQ4MnJMWUphMkwycDRjd1NtbXBPdzJrNDRodzJldEE1UFJzbTc4YXh6YW8wSHoK",
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "resources": {
+      "../apps/ui/dist/": "ui/"
+    },
+    "createUpdaterArtifacts": true
+  }
+}

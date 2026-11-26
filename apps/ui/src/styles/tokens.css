@@ -1,0 +1,122 @@
+/* ==========================================================================
+   TMZ NEXTGEN STUDIO - DESIGN TOKENS (TMZ STUDIO DESIGN TOKENS)
+   ========================================================================== */
+
+:root {
+  /* Typography Hierarchy */
+  --font-display: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-body: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Consolas', 'Courier New', monospace;
+
+  /* Architectural Layout */
+  --border-width: 2.5px;
+  --border-radius-sm: 6px;
+  --border-radius-md: 10px;
+  --border-radius-lg: 16px;
+  --border-radius-pill: 9999px;
+
+  /* Transitions */
+  --ease-elastic: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  --trans-fast: 0.18s var(--ease-out);
+  --trans-medium: 0.35s var(--ease-out);
+  --trans-theme: 0.45s var(--ease-smooth);
+
+  /* Sound / Physics */
+  --spring-scale: 0.98;
+}
+
+/* -------------------------------------------------------------
+   THEME 1: CYBER COBALT (Electric Blue & Slate Luxe)
+   ------------------------------------------------------------- */
+[data-theme="cobalt"] {
+  --bg: #07090E;
+  --bg-secondary: #0D111A;
+  --card-bg: rgba(16, 21, 32, 0.85);
+  --card-bg-solid: #101520;
+  --card-header: #151C2C;
+  --border-color: #1E273D;
+  --border-focus: #3B82F6;
+  --border-highlight: #60A5FA;
+
+  --accent: #3B82F6;
+  --accent-hover: #2563EB;
+  --accent-active: #1D4ED8;
+  --accent-glow: rgba(59, 130, 246, 0.35);
+  --accent-text: #FFFFFF;
+
+  --text-main: #F8FAFC;
+  --text-muted: #94A3B8;
+  --text-dim: #64748B;
+  --text-highlight: #38BDF8;
+
+  --badge-bg: #1A2234;
+  --badge-border: #2A3652;
+  --badge-text: #93C5FD;
+
+  --gutter-bg: #0A0D14;
+  --gutter-border: #1B2336;
+  --gutter-text: #475569;
+  --line-highlight: rgba(59, 130, 246, 0.12);
+
+  --table-alt: rgba(16, 22, 35, 0.5);
+  --table-hover: rgba(59, 130, 246, 0.15);
+  --table-border: #1B2438;
+
+  --success: #10B981;
+  --success-glow: rgba(16, 185, 129, 0.35);
+  --warning: #F59E0B;
+  --danger: #EF4444;
+  --danger-glow: rgba(239, 68, 68, 0.35);
+
+  --shadow-card: 0 10px 30px -10px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--border-color);
+  --shadow-glow: 0 0 25px rgba(59, 130, 246, 0.4);
+}
+
+/* -------------------------------------------------------------
+   THEME 2: LUXE GOLD (Midas Amber & Velvet Obsidian)
+   ------------------------------------------------------------- */
+[data-theme="gold"] {
+  --bg: #090805;
+  --bg-secondary: #12100A;
+  --card-bg: rgba(22, 19, 12, 0.85);
+  --card-bg-solid: #17140C;
+  --card-header: #241E13;
+  --border-color: #332815;
+  --border-focus: #F59E0B;
+  --border-highlight: #FBBF24;
+
+  --accent: #F59E0B;
+  --accent-hover: #D97706;
+  --accent-active: #B45309;
+  --accent-glow: rgba(245, 158, 11, 0.38);
+  --accent-text: #000000;
+
+  --text-main: #FFFDF5;
+  --text-muted: #E2C275;
+  --text-dim: #8B7443;
+  --text-highlight: #FDE68A;
+
+  --badge-bg: #2B210F;
+  --badge-border: #4D3C18;
+  --badge-text: #FCD34D;
+
+  --gutter-bg: #0D0B07;
+  --gutter-border: #2D2311;
+  --gutter-text: #715D2F;
+  --line-highlight: rgba(245, 158, 11, 0.12);
+
+  --table-alt: rgba(23, 19, 11, 0.5);
+  --table-hover: rgba(245, 158, 11, 0.15);
+  --table-border: #2B2211;
+
+  --success: #34D399;
+  --success-glow: rgba(52, 211, 153, 0.35);
+  --warning: #FBBF24;
+  --danger: #F87171;
+  --danger-glow: rgba(248, 113, 113, 0.35);
+
+  --shadow-card: 0 10px 30px -10px rgba(0, 0, 0, 0.75), 0 0 0 1px var(--border-color);
+  --shadow-glow: 0 0 25px rgba(245, 158, 11, 0.45);
+}

@@ -1,0 +1,12 @@
+[package]
+name = "chrysaor-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrysaor-core = { path = "../chrysaor-core" }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "=1.0.140", features = ["preserve_order"] }

@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = ["crates/chrysaor-core", "crates/chrysaor-server", "crates/chrysaor-uia", "src-tauri"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+
+[profile.dev.build-override]
+# Optimized, symbol-less build scripts avoid antivirus false positives on
+# unsigned development binaries.
+opt-level = 3
+debug = false
+
+# The test profile does NOT inherit build-override settings; without this
+# block calamine's encoding_rs build script is linked with a PDB and blocked
+# exactly like the serde_json one.
+[profile.test.build-override]
+opt-level = 3
+debug = false
+
+[profile.release.build-override]
+opt-level = 3
+debug = false
+
+[profile.release]
+lto = "thin"
