@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "TMZ Studio",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "identifier": "com.nazu228.tmzstudio",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -17,8 +17,10 @@
   },
   "plugins": {
     "updater": {
-      "endpoints": ["https://github.com/nazu228/tmz-studio/releases/latest/download/latest.json"],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENBQTlCNkI1NDk4Mjc5QzkKUldUSmVZSkp0YmFweWx2bGNwemF4Q29UVEJWSW1nN3ZrZjdrK0FGb1RVKzR6Z09mV2hhZlJVUncK",
+      "endpoints": [
+        "https://github.com/nazu228/tmz-studio/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENBQTlCNkI1NDk4Mjc5QzkKUldUSmVZSkp0YmFweWx2bGNwemF4Q291VEJWSW1nN3ZrZjdrK0FGb1RVKzR6Z09mV2hhZlJVUncK",
       "windows": {
         "installMode": "passive"
       }
@@ -26,8 +28,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
     "resources": {
       "../apps/ui/dist/": "ui/"
     },

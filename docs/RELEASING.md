@@ -17,11 +17,28 @@ Choose a strong password when prompted. Never commit the private key or its
 password. The generated `.key.pub` file is public.
 
 Put the public key into `src-tauri/tauri.conf.json` as
-`plugins.updater.pubkey`. The value is the base64 encoding of the entire
-`.key.pub` file:
+`plugins.updater.pubkey`.
+
+**The value is the content of the `.key.pub` file AS-IS — copy the file
+byte-for-byte, do NOT base64-encode it again.** The tauri CLI already writes
+`.key.pub` as a single base64 line; wrapping it in another base64 layer, or
+re-typing it by hand, produces a corrupted key that fails ed25519 decoding.
+Every app built with a corrupted key can never verify an update (the v1.2.0
+incident: releases were correctly signed, but the embedded key was garbage, so
+in-app updates failed with «The signature verification failed»).
 
 ```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\.tauri\tmz-studio.key.pub"))
+# Correct: the file content itself is the pubkey value.
+Get-Content "$env:USERPROFILE\.tauri\tmz-studio.key.pub" -Raw
+```
+
+The release workflow runs `crates/update-verify` (minisign-verify, the same
+crate the updater plugin uses) against the built installer and its `.sig`
+before publishing, so a corrupted `pubkey` can no longer ship silently. You can
+run the same check locally:
+
+```powershell
+cargo run -p update-verify -- "<installer>.exe" "<installer>.exe.sig"
 ```
 
 ## GitHub Actions secrets

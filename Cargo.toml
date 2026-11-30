@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/chrysaor-core", "crates/chrysaor-server", "crates/chrysaor-uia", "src-tauri"]
+members = ["crates/chrysaor-core", "crates/chrysaor-server", "crates/chrysaor-uia", "crates/update-verify", "src-tauri"]
 
 [workspace.package]
 edition = "2021"

@@ -50,6 +50,15 @@ jobs:
             Rename-Item -LiteralPath $asset.FullName -NewName $safeName
             Rename-Item -LiteralPath "$($asset.FullName).sig" -NewName "$safeName.sig"
           }
+      - name: Verify updater signature against the configured key
+        shell: pwsh
+        run: |
+          $asset = Get-ChildItem "target/release/bundle/nsis" -Filter "*-setup.exe" | Sort-Object Name | Select-Object -First 1
+          if (-not $asset) { throw "NSIS installer not found" }
+          $signature = "$($asset.FullName).sig"
+          if (-not (Test-Path -LiteralPath $signature)) { throw "Updater signature missing" }
+          cargo run -p update-verify -- $asset.FullName $signature
+          if ($LASTEXITCODE -ne 0) { throw "Signature verification failed for the configured pubkey (see update-verify output)" }
       - name: Generate latest.json
         shell: pwsh
         run: |
