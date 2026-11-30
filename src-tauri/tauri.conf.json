@@ -18,7 +18,7 @@
   "plugins": {
     "updater": {
       "endpoints": ["https://github.com/nazu228/tmz-studio/releases/latest/download/latest.json"],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERBM0MxRTFCQjhDRjE0MDQKUldRRUZNKzRHeDQ4MnJMWUphMkwycDRjd1NtbXBPdzJrNDRodzJldEE1UFJzbTc4YXh6YW8wSHoK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENBQTlCNkI1NDk4Mjc5QzkKUldUSmVZSkp0YmFweWx2bGNwemF4Q29UVEJWSW1nN3ZrZjdrK0FGb1RVKzR6Z09mV2hhZlJVUncK",
       "windows": {
         "installMode": "passive"
       }
