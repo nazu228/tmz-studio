@@ -16,8 +16,8 @@ jobs:
       WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
       WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -60,7 +60,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $signature)) { throw "Updater signature missing" }
           $notes = if (Test-Path "RELEASE_NOTES.md") { Get-Content "RELEASE_NOTES.md" -Raw -Encoding UTF8 } else { "" }
           .\scripts\release-latest-json.ps1 -Version $config.version -Tag "${{ github.ref_name }}" -AssetPath $asset.FullName -SignaturePath $signature -OutputPath latest.json -Notes $notes
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: TMZ Studio ${{ github.ref_name }}
