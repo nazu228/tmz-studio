@@ -21,11 +21,24 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Default 1C window title used by the local workflow. Deployments override
-/// it with `TMZ_1C_TITLE`; the exact match is still mandatory, never widened
-/// via learned rules.
+/// it via the desktop profile (`set_city_title`) or `TMZ_1C_TITLE`; the exact
+/// match is still mandatory, never widened via learned rules.
 pub const CITY_TITLE: &str = "Demo 1C";
 
+/// Desktop profile override, set by the app shell (survives the whole
+/// process lifetime). Checked before the environment variable.
+static TITLE_OVERRIDE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Set the exact 1C base-window title for this process. The first call wins;
+/// the profile is loaded once at startup, before any engine run.
+pub fn set_city_title(title: String) {
+    let _ = TITLE_OVERRIDE.set(title);
+}
+
 pub fn city_title() -> String {
+    if let Some(title) = TITLE_OVERRIDE.get() {
+        return title.clone();
+    }
     std::env::var("TMZ_1C_TITLE").unwrap_or_else(|_| CITY_TITLE.to_string())
 }
 
@@ -237,4 +250,19 @@ unsafe extern "system" fn enum_callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
         windows.push(hwnd);
     }
     BOOL::from(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_profile_overrides_env_title() {
+        // The profile is process-global and first-write-wins; the desktop
+        // shell sets it once at startup, so exactly one test owns it.
+        set_city_title("Профиль 1С".into());
+        assert_eq!(city_title(), "Профиль 1С");
+        assert!(city_title_allowed("Профиль 1С"));
+        assert!(!city_title_allowed("Demo 1C"));
+    }
 }

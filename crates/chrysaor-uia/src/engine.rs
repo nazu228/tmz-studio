@@ -160,13 +160,21 @@ impl Default for Limits {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Operator stop flag, shared between the desktop shell and one engine run.
+/// The engine checks it between rows: the row in flight is never interrupted
+/// mid-input, the document is left as-is for manual inspection, and the run
+/// reports NeedsHelp.
+pub type CancelFlag = std::sync::Arc<std::sync::atomic::AtomicBool>;
+
+#[derive(Clone, Debug)]
 pub struct RunOptions {
     pub limits: Limits,
     /// Refuse to finish a document without analytics. When the expected
     /// costs are complete the dialog is always filled; this flag only turns
     /// an incomplete set into a hard policy error.
     pub require_costs: bool,
+    /// Shared stop flag; `None` forbids operator cancellation (CLI runs).
+    pub cancel: Option<CancelFlag>,
 }
 
 impl Default for RunOptions {
@@ -174,6 +182,7 @@ impl Default for RunOptions {
         Self {
             limits: Limits::default(),
             require_costs: false,
+            cancel: None,
         }
     }
 }
@@ -217,6 +226,16 @@ fn log_timing(label: &str, started: Instant) {
     }
 }
 
+/// Operator stop requested from the desktop shell. The engine checks it
+/// between rows: the row in flight is never interrupted mid-input, the
+/// document is left as-is for manual inspection, and the run reports
+/// NeedsHelp. The shell clears the flag when the run ends.
+fn cancel_requested(cancel: &Option<CancelFlag>) -> bool {
+    cancel
+        .as_ref()
+        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
+}
+
 pub struct Engine<S: Screen> {
     screen: S,
     expected: ExpectedDocument,
@@ -224,6 +243,7 @@ pub struct Engine<S: Screen> {
     progress: Progress,
     sink: Option<ProgressSink>,
     options: RunOptions,
+    cancel: Option<CancelFlag>,
     owned_form: Option<Vec<i32>>,
     written: Vec<String>,
     skipped: Vec<String>,
@@ -260,6 +280,7 @@ impl<S: Screen> Engine<S> {
         }
         progress.expected_digest = digest.clone();
         let owned_form = progress.form_id.clone();
+        let cancel = options.cancel.clone();
         Ok(Self {
             screen,
             expected,
@@ -267,6 +288,7 @@ impl<S: Screen> Engine<S> {
             progress,
             sink,
             options,
+            cancel,
             owned_form,
             written: Vec::new(),
             skipped: Vec::new(),
@@ -692,6 +714,11 @@ impl<S: Screen> Engine<S> {
     fn fill_rows(&mut self) -> Result<(), EngineError> {
         let items = self.expected.items.clone();
         for (index, item) in items.iter().enumerate() {
+            if cancel_requested(&self.cancel) {
+                return Err(EngineError::NeedsHelp(format!(
+                    "Остановлено оператором после строки {index}. Документ не сохранён; проверьте форму в 1С."
+                )));
+            }
             let row_started = Instant::now();
             self.guard()?;
             let step = Instant::now();
@@ -1856,6 +1883,24 @@ mod tests {
         expected: ExpectedDocument,
         progress: Progress,
     ) -> (Result<RunReport, EngineError>, Rc<RefCell<FakeData>>, Vec<String>) {
+        run_with(
+            data,
+            expected,
+            progress,
+            RunOptions {
+                limits: limits(),
+                require_costs: false,
+                cancel: None,
+            },
+        )
+    }
+
+    fn run_with(
+        data: FakeData,
+        expected: ExpectedDocument,
+        progress: Progress,
+        options: RunOptions,
+    ) -> (Result<RunReport, EngineError>, Rc<RefCell<FakeData>>, Vec<String>) {
         let data = Rc::new(RefCell::new(data));
         let screen = FakeScreen {
             data: Rc::clone(&data),
@@ -1871,17 +1916,8 @@ mod tests {
             ));
             Ok(())
         });
-        let mut engine = Engine::with_options(
-            screen,
-            expected,
-            progress,
-            Some(sink),
-            RunOptions {
-                limits: limits(),
-                require_costs: false,
-            },
-        )
-        .unwrap();
+        let mut engine =
+            Engine::with_options(screen, expected, progress, Some(sink), options).unwrap();
         let result = engine.run();
         let events = data.borrow().log.clone();
         (result, data, events)
@@ -1985,6 +2021,39 @@ mod tests {
             events.iter().filter(|event| **event == "commit_via_comment").count(),
             1
         );
+    }
+
+    #[test]
+    fn operator_cancel_stops_between_rows_without_input() {
+        let cancel: CancelFlag = std::sync::Arc::new(
+            std::sync::atomic::AtomicBool::new(true),
+        );
+        let options = RunOptions {
+            limits: limits(),
+            require_costs: false,
+            cancel: Some(std::sync::Arc::clone(&cancel)),
+        };
+        let (result, data, log) =
+            run_with(configure(FakeData::healthy()), expected(), Progress::default(), options);
+        let error = match result {
+            Err(EngineError::NeedsHelp(message)) => message,
+            other => panic!("expected NeedsHelp, got {other:?}"),
+        };
+        assert!(
+            error.contains("Остановлено оператором"),
+            "unexpected message: {error}"
+        );
+        // The stop lands between rows: no row was added and no row value
+        // was typed (header/costs may have completed before the check).
+        let events = events(&log);
+        assert!(!events.iter().any(|event| event == "add_row"));
+        assert!(
+            !events.iter().any(|event| event == "type:Леска 3,0мм"),
+            "row value typed after cancel: {events:?}"
+        );
+        let data = data.borrow();
+        let form = data.form.as_ref().expect("form adopted before the stop");
+        assert!(form.rows.is_empty());
     }
 
     #[test]
