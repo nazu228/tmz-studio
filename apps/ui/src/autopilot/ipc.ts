@@ -75,6 +75,8 @@ export interface AutopilotProgress {
   confirmed_qty: string[]
   navigation_intents: string[]
   creation_intent: boolean
+  costs_open_pending?: boolean
+  costs_close_pending?: boolean
 }
 
 /** One run from the local autopilot history (legacy `journal.history()`). */
@@ -153,6 +155,13 @@ export async function parseReport(
 /** Recent saved reports (legacy `GET /autopilot/reports`). */
 export async function listReports(): Promise<SavedReport[]> {
   return invoke<SavedReport[]>('autopilot_reports')
+}
+
+/** Re-validate a queue document after inline edits (pure policy check). */
+export async function validateReport(
+  report: unknown,
+): Promise<{ success: boolean; ready: boolean; error: string | null; digest?: string }> {
+  return invoke('autopilot_validate', { report })
 }
 
 /** Reopen a saved report copy without the original file. */

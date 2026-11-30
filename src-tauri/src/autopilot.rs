@@ -710,6 +710,21 @@ pub async fn autopilot_jobs(limit: Option<usize>) -> Result<Value, String> {
     Ok(json!({ "success": true, "jobs": jobs }))
 }
 
+/// Re-validate a queue document after the operator edits its fields.
+/// Pure policy check: no database, no 1C interaction.
+#[tauri::command]
+pub fn autopilot_validate(report: Value) -> Value {
+    match policy::ExpectedDocument::from_report(&report) {
+        Ok(expected) => json!({
+            "success": true,
+            "ready": true,
+            "error": Value::Null,
+            "digest": expected_digest(&expected),
+        }),
+        Err(error) => json!({ "success": true, "ready": false, "error": error }),
+    }
+}
+
 /// Stop after the current row. The row in flight is never interrupted.
 #[tauri::command]
 pub fn autopilot_cancel(state: State<'_, AutopilotState>) {

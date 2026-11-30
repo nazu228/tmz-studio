@@ -47,6 +47,7 @@ import {
   setManualMark,
   setWindowTitle,
   type SavedReport,
+  validateReport,
 } from './ipc'
 
 interface Profile {
@@ -112,6 +113,11 @@ function reportItems(report: unknown): ReportItem[] {
   })
 }
 
+function reportText(report: unknown, key: string): string {
+  const value = (report as Record<string, unknown> | null)?.[key]
+  return typeof value === 'string' ? value : ''
+}
+
 function ReportRows({ report }: { report: unknown }) {
   const items = reportItems(report)
   if (items.length === 0) return <p className="ap-doc-meta">Строки не найдены</p>
@@ -137,6 +143,20 @@ function ReportRows({ report }: { report: unknown }) {
   )
 }
 
+function nextAction(progress: AutopilotProgress | null, rows: number): string {
+  if (!progress) return 'Ожидание запуска'
+  if (progress.costs_close_pending) return 'Закрываем «Счета затрат»'
+  if (progress.costs_open_pending) return 'Открываем «Счета затрат»'
+  if (progress.creation_intent && !progress.form_id) return 'Создаём документ'
+  const reference = Object.values(progress.reference_intents ?? {}).find((item) => item.stage !== 'selected')
+  if (reference) return `Выбираем «${reference.query}»`
+  const added = progress.add_intents?.length ?? 0
+  if (added < rows) return `Добавляем строку ${added + 1}`
+  const confirmed = progress.confirmed_qty?.length ?? 0
+  if (confirmed < rows) return `Строка ${confirmed + 1}: количество`
+  return 'Сверка документа'
+}
+
 export function AutopilotConsole({ onClose, embedded = false, standalone = false }: { onClose?: () => void; embedded?: boolean; standalone?: boolean }) {
   const [profile, setProfile] = useState<Profile>(loadProfile)
   const [targets, setTargets] = useState<AutopilotTarget[]>([])
@@ -152,6 +172,12 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   const [historyOpen, setHistoryOpen] = useState(false)
   const [jobProgress, setJobProgress] = useState<{ id: number; confirmed: number; added: number } | null>(null)
   const [expanded, setExpanded] = useState<Record<number, boolean>>({})
+  const [editDoc, setEditDoc] = useState<number | null>(null)
+  const [editGroup, setEditGroup] = useState('')
+  const [editArticle, setEditArticle] = useState('')
+  const [editPurpose, setEditPurpose] = useState('')
+  const [editError, setEditError] = useState('')
+  const [editBusy, setEditBusy] = useState(false)
   const [paused, setPaused] = useState(false)
   const [stepMode, setStepModeState] = useState(false)
   const [notice, setNotice] = useState('')
@@ -476,6 +502,59 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
     [queue, manualDone],
   )
 
+  const startEdit = useCallback((doc: AutopilotDocument) => {
+    setEditDoc(doc.doc_index)
+    setEditGroup(reportText(doc.report, 'nomenclature_group_1c') || doc.group)
+    setEditArticle(reportText(doc.report, 'expense_article_1c') || doc.article)
+    setEditPurpose(reportText(doc.report, 'purpose_1c'))
+    setEditError('')
+  }, [])
+
+  const saveEdit = useCallback(
+    async (doc: AutopilotDocument) => {
+      const updated = {
+        ...(typeof doc.report === 'object' && doc.report !== null ? doc.report : {}),
+        nomenclature_group_1c: editGroup.trim(),
+        expense_article_1c: editArticle.trim(),
+        purpose_1c: editPurpose.trim(),
+      }
+      setEditBusy(true)
+      try {
+        const check = await validateReport(updated)
+        if (!check.ready) {
+          setEditError(check.error ?? 'Документ не прошёл проверку')
+          return
+        }
+        await kbSetHouseGroup(doc.warehouse, doc.house, editGroup.trim()).catch(() => undefined)
+        setQueue((current) => {
+          if (!current) return current
+          const documents = current.documents.map((item) =>
+            item.doc_index === doc.doc_index
+              ? {
+                  ...item,
+                  report: updated,
+                  group: editGroup.trim(),
+                  article: editArticle.trim(),
+                  ready: true,
+                  issues: [],
+                }
+              : item,
+          )
+          const ready = documents.filter((item) => item.ready).length
+          return { ...current, documents, ready, attention: documents.length - ready }
+        })
+        setNotice(`Документ «${doc.house}» обновлён`)
+        setEditDoc(null)
+        setEditError('')
+      } catch (error) {
+        setEditError(String(error))
+      } finally {
+        setEditBusy(false)
+      }
+    },
+    [editGroup, editArticle, editPurpose],
+  )
+
   const runDocument = useCallback(async (doc: AutopilotDocument): Promise<AutopilotOutcome | null> => {
     if (hwnd === null) {
       setNotice('Сначала выбери окно 1С.')
@@ -521,6 +600,22 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
       if (!outcome?.success) break
     }
   }, [queue, results, manualDone, runDocument])
+
+  useEffect(() => {
+    if (!running) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        void stopRun()
+      } else if (event.key === 'Pause' || event.code === 'Pause') {
+        event.preventDefault()
+        if (stepMode) void nextStep()
+        else void togglePause()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [running, stepMode, stopRun, nextStep, togglePause])
 
   useEffect(() => {
     return () => { stopAll.current = true }
@@ -761,6 +856,15 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                       </button>
                       <button
                         type="button"
+                        className="ap-btn"
+                        onClick={() => startEdit(doc)}
+                        disabled={running !== null}
+                        title="Изменить группу, статью и назначение до запуска"
+                      >
+                        ✎ Правка
+                      </button>
+                      <button
+                        type="button"
                         className="ap-btn ap-btn-run"
                         onClick={() => void runDocument(doc)}
                         disabled={running !== null || !doc.ready}
@@ -769,6 +873,52 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                       </button>
                     </div>
                     {expanded[doc.doc_index] && <ReportRows report={doc.report} />}
+                    {editDoc === doc.doc_index && (
+                      <div className="ap-doc-edit">
+                        <label>
+                          Группа (МКД)
+                          <input
+                            value={editGroup}
+                            onChange={(event) => setEditGroup(event.target.value)}
+                            placeholder="МКД ..."
+                          />
+                        </label>
+                        <label>
+                          Статья затрат
+                          <input
+                            value={editArticle}
+                            onChange={(event) => setEditArticle(event.target.value)}
+                            placeholder="Статья"
+                          />
+                        </label>
+                        <label>
+                          Назначение
+                          <input
+                            value={editPurpose}
+                            onChange={(event) => setEditPurpose(event.target.value)}
+                            placeholder="Назначение"
+                          />
+                        </label>
+                        <div className="ap-doc-edit-actions">
+                          <button
+                            type="button"
+                            className="ap-btn ap-btn-primary"
+                            onClick={() => void saveEdit(doc)}
+                            disabled={editBusy}
+                          >
+                            Сохранить
+                          </button>
+                          <button
+                            type="button"
+                            className="ap-btn"
+                            onClick={() => { setEditDoc(null); setEditError('') }}
+                          >
+                            Отмена
+                          </button>
+                        </div>
+                        {editError && <p className="ap-doc-error">{editError}</p>}
+                      </div>
+                    )}
                     {outcome && !outcome.success && outcome.error && (
                       <p className="ap-doc-error">{outcome.error}</p>
                     )}
@@ -779,29 +929,41 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                           {' / '}
                           {outcome.verify.checks.filter((check) => check.status !== 'ok').length} с замечаниями
                         </summary>
-                        <ul>
-                          {outcome.verify.checks.map((check, index) => (
-                            <li key={index} className={check.status === 'ok' ? 'ok' : 'warn'}>
-                              {check.field ?? 'проверка'}: {check.status ?? '?'}
-                              {check.status !== 'ok' && check.expected !== undefined && (
-                                <> — ждали {String(check.expected)}, в 1С {String(check.actual)}</>
-                              )}
-                              {check.status !== 'ok'
-                                && check.field?.startsWith('row.')
-                                && check.field?.endsWith('.name') && (
-                                  <button
-                                    type="button"
-                                    className="ap-btn ap-btn-mini"
-                                    disabled={kbBusy || running !== null}
-                                    onClick={() => void teachCheck(doc, check)}
-                                    title="Запомнить сопоставление для следующих отчётов"
-                                  >
-                                    Запомнить
-                                  </button>
-                                )}
-                            </li>
-                          ))}
-                        </ul>
+                        <table className="ap-checks-table">
+                          <thead>
+                            <tr>
+                              <th>Поле</th>
+                              <th>Статус</th>
+                              <th>Ждали</th>
+                              <th>В 1С</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {outcome.verify.checks.map((check, index) => (
+                              <tr key={index} className={check.status === 'ok' ? 'ok' : 'warn'}>
+                                <td>{check.field ?? 'проверка'}</td>
+                                <td>{check.status ?? '?'}</td>
+                                <td>{check.expected !== undefined ? String(check.expected) : ''}</td>
+                                <td>
+                                  {check.actual !== undefined ? String(check.actual) : ''}
+                                  {check.status !== 'ok'
+                                    && check.field?.startsWith('row.')
+                                    && check.field?.endsWith('.name') && (
+                                      <button
+                                        type="button"
+                                        className="ap-btn ap-btn-mini"
+                                        disabled={kbBusy || running !== null}
+                                        onClick={() => void teachCheck(doc, check)}
+                                        title="Запомнить сопоставление для следующих отчётов"
+                                      >
+                                        Запомнить
+                                      </button>
+                                    )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </details>
                     )}
                     {!doc.ready && doc.issues.length > 0 && (
@@ -841,12 +1003,14 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                 style={{ width: `${running.rows > 0 ? Math.round((rowsDone / running.rows) * 100) : 0}%` }}
               />
             </div>
+            <p className="ap-next">Сейчас: {nextAction(progress, running.rows)}</p>
+            <p className="ap-hotkeys">Esc — остановить · Pause — шаг/пауза</p>
           </div>
         )}
 
         {results && Object.values(results).some((outcome) => outcome.success) && (
           <p className="ap-done">
-            Готово — черновок заполнен и сверен. Закрой его в 1С <b>без сохранения</b>.
+            Готово — черновик заполнен и сверен. Закрой его в 1С <b>без сохранения</b>.
           </p>
         )}
 

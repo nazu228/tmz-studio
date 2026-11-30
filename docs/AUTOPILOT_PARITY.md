@@ -69,7 +69,7 @@ operator functions missing; **Missing** — not ported yet.
 | Import 1C catalog | `POST /autopilot/import-catalog` | Done | line-by-line names |
 | Edit house group for a document | `POST /autopilot/house-group` | Done | per-document group editor, parser rule |
 | Import house groups | `POST /autopilot/house-groups/import` | Done | names textarea |
-| Edit queue fields (group/article/purpose) | `save_edits` | Partial | group editor done; article/purpose edit pending |
+| Edit queue fields (group/article/purpose) | `save_edits` | Done | inline editor + policy revalidation |
 
 ## 5. Console UI / UX
 
@@ -78,20 +78,20 @@ operator functions missing; **Missing** — not ported yet.
 | Compact operator panel | `SaraConsole` | Done | tab + separate window |
 | Always-on-top separate window | `_apply_toolwindow_style` | Done | `autopilot-console` window |
 | Progress (rows / materials) | `_material_progress` | Done | from journal intents |
-| Verify checks table | `ChecksModel` | Partial | chips + text; no table model |
+| Verify checks table | `ChecksModel` | Done | field/status/expected/actual table |
 | Per-document errors | state `error` | Done | |
-| «Почему?» / «Что дальше?» | `explain_blocker/next` | Missing | |
+| «Почему?» / «Что дальше?» | `explain_blocker/next` | Done | journal-derived «Сейчас: …» line |
 | Quiet mode | `toggle_quiet` | Missing | |
-| Pause/resume buttons | `pause_button` | Missing | |
-| Retry / manual next / approve | console buttons | Partial | retry only |
-| Editable group/article/purpose | `edit_group/article/purpose` | Missing | |
+| Pause/resume buttons | `pause_button` | Done | |
+| Retry / manual next / approve | console buttons | Partial | retry/step/manual done; approve excluded |
+| Editable group/article/purpose | `edit_group/article/purpose` | Done | inline queue editor |
 | House scene animation (MiniHouse/HouseScene) | `district_geometry` | Missing | |
 | Material icons / glow animation | `_draw_material_icon` | Missing | |
 | Checks table model | `ChecksModel` | Missing | |
 | Auto-hide when 1C not foreground | `ForegroundMonitor` | Missing | |
 | Drag bar / position persistence | `DragBar`, `sara.ini` | Missing | window position not saved |
-| Expand / collapse | `set_expanded` | Missing | |
-| Global hotkeys (Esc stop, Pause step) | `_hotkeys` | Missing | |
+| Expand / collapse | `set_expanded` | Done | rows/KB/history/checks |
+| Global hotkeys (Esc stop, Pause step) | `_hotkeys` | Partial | work in the console window; system-wide pending |
 | Operator state colors/phrases | `_phrase`, state colors | Partial | |
 
 ## 6. Excluded (safety)
