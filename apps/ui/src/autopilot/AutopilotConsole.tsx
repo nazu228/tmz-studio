@@ -31,6 +31,7 @@ import {
   type AutopilotQueue,
   type AutopilotTarget,
   type AutopilotVerifyCheck,
+  type CatalogRow,
   type KbArticles,
   type KbCatalog,
   type KbHouseGroups,
@@ -119,28 +120,79 @@ function reportText(report: unknown, key: string): string {
   return typeof value === 'string' ? value : ''
 }
 
-function ReportRows({ report }: { report: unknown }) {
-  const items = reportItems(report)
-  if (items.length === 0) return <p className="ap-doc-meta">Строки не найдены</p>
+type EditItem = { name: string; qty: string; unit: string }
+
+/**
+ * Material name input with a live catalog search: the operator types a
+ * couple of letters and picks the exact 1C nomenclature name from the
+ * suggestions, so the autopilot never receives a typo'd material.
+ */
+function MaterialInput({
+  value,
+  onChange,
+  onPick,
+}: {
+  value: string
+  onChange: (name: string) => void
+  onPick: (name: string, unit: string) => void
+}) {
+  const [suggests, setSuggests] = useState<CatalogRow[]>([])
+  const [open, setOpen] = useState(false)
+  const timer = useRef<number | null>(null)
+
+  const search = (next: string) => {
+    if (timer.current !== null) window.clearTimeout(timer.current)
+    if (!autopilotAvailable() || next.trim().length < 2) {
+      setSuggests([])
+      return
+    }
+    timer.current = window.setTimeout(() => {
+      kbCatalog(next.trim(), 8)
+        .then((data) => setSuggests(data.rows))
+        .catch(() => setSuggests([]))
+    }, 250)
+  }
+
   return (
-    <table className="ap-rows">
-      <thead>
-        <tr>
-          <th>Материал</th>
-          <th>Кол-во</th>
-          <th>Ед.</th>
-        </tr>
-      </thead>
-      <tbody>
-        {items.map((item, index) => (
-          <tr key={index}>
-            <td>{item.name}</td>
-            <td className="font-mono">{item.qty}</td>
-            <td>{item.unit}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <span className="ap-item-name">
+      <input
+        value={value}
+        placeholder="Материал 1С"
+        onFocus={() => setOpen(true)}
+        onChange={(event) => {
+          onChange(event.target.value)
+          setOpen(true)
+          search(event.target.value)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setOpen(false)
+          if (event.key === 'Enter' && suggests.length > 0) {
+            event.preventDefault()
+            onPick(suggests[0].name, suggests[0].unit)
+            setOpen(false)
+          }
+        }}
+        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+      />
+      {open && suggests.length > 0 && (
+        <span className="ap-suggest">
+          {suggests.map((row) => (
+            <button
+              key={`${row.code}-${row.name}`}
+              type="button"
+              title={row.code ? `${row.name} (${row.code})` : row.name}
+              onMouseDown={(event) => {
+                event.preventDefault()
+                onPick(row.name, row.unit)
+                setOpen(false)
+              }}
+            >
+              {row.name}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -186,10 +238,10 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   const [historyOpen, setHistoryOpen] = useState(false)
   const [jobProgress, setJobProgress] = useState<{ id: number; confirmed: number; added: number } | null>(null)
   const [expanded, setExpanded] = useState<Record<number, boolean>>({})
-  const [editDoc, setEditDoc] = useState<number | null>(null)
   const [editGroup, setEditGroup] = useState('')
   const [editArticle, setEditArticle] = useState('')
   const [editPurpose, setEditPurpose] = useState('')
+  const [editItems, setEditItems] = useState<EditItem[]>([])
   const [editError, setEditError] = useState('')
   const [editBusy, setEditBusy] = useState(false)
   const [paused, setPaused] = useState(false)
@@ -291,6 +343,12 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   useEffect(() => {
     refreshReports()
     refreshJobs()
+    // Datalists for the inline document editor: 1C group/article/purpose
+    // suggestions without opening the knowledge-base block.
+    if (autopilotAvailable()) {
+      kbHouseGroups().then(setKbHousesData).catch(() => undefined)
+      kbArticles().then(setKbArticlesData).catch(() => undefined)
+    }
   }, [refreshReports, refreshJobs])
 
   const loadKbHouses = useCallback(() => {
@@ -517,20 +575,42 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   )
 
   const startEdit = useCallback((doc: AutopilotDocument) => {
-    setEditDoc(doc.doc_index)
     setEditGroup(reportText(doc.report, 'nomenclature_group_1c') || doc.group)
     setEditArticle(reportText(doc.report, 'expense_article_1c') || doc.article)
     setEditPurpose(reportText(doc.report, 'purpose_1c'))
+    setEditItems(reportItems(doc.report))
     setEditError('')
+  }, [])
+
+  const updateItem = useCallback((index: number, patch: Partial<EditItem>) => {
+    setEditItems((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)))
+  }, [])
+
+  const removeItem = useCallback((index: number) => {
+    setEditItems((current) => current.filter((_, i) => i !== index))
+  }, [])
+
+  const addItem = useCallback(() => {
+    setEditItems((current) => [...current, { name: '', qty: '1', unit: 'шт' }])
   }, [])
 
   const saveEdit = useCallback(
     async (doc: AutopilotDocument) => {
+      const updatedItems = editItems
+        .map((item) => ({ ...item, name: item.name.trim() }))
+        .filter((item) => item.name !== '')
       const updated = {
         ...(typeof doc.report === 'object' && doc.report !== null ? doc.report : {}),
         nomenclature_group_1c: editGroup.trim(),
         expense_article_1c: editArticle.trim(),
         purpose_1c: editPurpose.trim(),
+        items: updatedItems.map((item) => ({
+          status: 'confirmed',
+          raw_name: item.name,
+          matched_1c: item.name,
+          qty: item.qty.trim(),
+          unit: item.unit.trim() || 'шт',
+        })),
       }
       setEditBusy(true)
       try {
@@ -549,6 +629,7 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                   report: updated,
                   group: editGroup.trim(),
                   article: editArticle.trim(),
+                  items_count: updatedItems.length,
                   ready: true,
                   issues: [],
                 }
@@ -558,7 +639,7 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
           return { ...current, documents, ready, attention: documents.length - ready }
         })
         setNotice(`Документ «${doc.house}» обновлён`)
-        setEditDoc(null)
+        setExpanded((current) => ({ ...current, [doc.doc_index]: false }))
         setEditError('')
       } catch (error) {
         setEditError(String(error))
@@ -566,7 +647,7 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
         setEditBusy(false)
       }
     },
-    [editGroup, editArticle, editPurpose],
+    [editGroup, editArticle, editPurpose, editItems],
   )
 
   const runDocument = useCallback(async (doc: AutopilotDocument): Promise<AutopilotOutcome | null> => {
@@ -634,6 +715,13 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   }
 
   const rowsDone = progress ? progress.add_intents.length : 0
+  const purposeNames = Array.from(
+    new Set(
+      (kbArticlesData?.mappings ?? [])
+        .map((mapping) => mapping.purpose_1c)
+        .filter((purpose): purpose is string => Boolean(purpose)),
+    ),
+  )
 
   return (
     <Shell embedded={embedded}>
@@ -820,6 +908,21 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
             </div>
 
             <div className="ap-queue">
+              <datalist id="ap-datalist-groups">
+                {(kbHousesData?.groups ?? []).map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+              <datalist id="ap-datalist-articles">
+                {(kbArticlesData?.articles ?? []).map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+              <datalist id="ap-datalist-purposes">
+                {purposeNames.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
               {queue.documents.map((doc) => {
                 const outcome = results[doc.doc_index]
                 return (
@@ -853,18 +956,15 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                       <button
                         type="button"
                         className="ap-btn"
-                        onClick={() => setExpanded((current) => ({ ...current, [doc.doc_index]: !current[doc.doc_index] }))}
-                      >
-                        {expanded[doc.doc_index] ? 'Скрыть строки' : 'Строки'}
-                      </button>
-                      <button
-                        type="button"
-                        className="ap-btn"
-                        onClick={() => startEdit(doc)}
                         disabled={running !== null}
-                        title="Изменить группу, статью и назначение до запуска"
+                        title="Изменить материалы, МКД, статью и назначение до запуска"
+                        onClick={() => {
+                          const next = !expanded[doc.doc_index]
+                          setExpanded((current) => ({ ...current, [doc.doc_index]: next }))
+                          if (next) startEdit(doc)
+                        }}
                       >
-                        ✎ Правка
+                        {expanded[doc.doc_index] ? 'Скрыть' : '✎ Изменить'}
                       </button>
                       <button
                         type="button"
@@ -875,33 +975,66 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                         ▶ Заполнить
                       </button>
                     </div>
-                    {expanded[doc.doc_index] && <ReportRows report={doc.report} />}
-                    {editDoc === doc.doc_index && (
-                      <div className="ap-doc-edit">
-                        <label>
-                          Группа (МКД)
-                          <input
-                            value={editGroup}
-                            onChange={(event) => setEditGroup(event.target.value)}
-                            placeholder="МКД ..."
-                          />
-                        </label>
-                        <label>
-                          Статья затрат
-                          <input
-                            value={editArticle}
-                            onChange={(event) => setEditArticle(event.target.value)}
-                            placeholder="Статья"
-                          />
-                        </label>
-                        <label>
-                          Назначение
-                          <input
-                            value={editPurpose}
-                            onChange={(event) => setEditPurpose(event.target.value)}
-                            placeholder="Назначение"
-                          />
-                        </label>
+                    {expanded[doc.doc_index] && (
+                      <div className="ap-doc-editor">
+                        <div className="ap-editor-fields">
+                          <label>
+                            МКД (группа)
+                            <input
+                              list="ap-datalist-groups"
+                              value={editGroup}
+                              onChange={(event) => setEditGroup(event.target.value)}
+                              placeholder="МКД ..."
+                            />
+                          </label>
+                          <label>
+                            Статья затрат
+                            <input
+                              list="ap-datalist-articles"
+                              value={editArticle}
+                              onChange={(event) => setEditArticle(event.target.value)}
+                              placeholder="Статья"
+                            />
+                          </label>
+                          <label>
+                            Назначение
+                            <input
+                              list="ap-datalist-purposes"
+                              value={editPurpose}
+                              onChange={(event) => setEditPurpose(event.target.value)}
+                              placeholder="Назначение"
+                            />
+                          </label>
+                        </div>
+                        <div className="ap-items">
+                          {editItems.map((item, index) => (
+                            <div className="ap-item-row" key={index}>
+                              <input
+                                className="ap-item-qty"
+                                value={item.qty}
+                                title="Количество"
+                                onChange={(event) => updateItem(index, { qty: event.target.value })}
+                              />
+                              <MaterialInput
+                                value={item.name}
+                                onChange={(name) => updateItem(index, { name })}
+                                onPick={(name, unit) => updateItem(index, { name, unit })}
+                              />
+                              <span className="ap-item-unit" title={item.unit}>{item.unit}</span>
+                              <button
+                                type="button"
+                                className="ap-btn ap-item-remove"
+                                title="Убрать материал"
+                                onClick={() => removeItem(index)}
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          ))}
+                          <button type="button" className="ap-btn" onClick={addItem}>
+                            + Материал
+                          </button>
+                        </div>
                         <div className="ap-doc-edit-actions">
                           <button
                             type="button"
@@ -914,7 +1047,10 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                           <button
                             type="button"
                             className="ap-btn"
-                            onClick={() => { setEditDoc(null); setEditError('') }}
+                            onClick={() => {
+                              setExpanded((current) => ({ ...current, [doc.doc_index]: false }))
+                              setEditError('')
+                            }}
                           >
                             Отмена
                           </button>
