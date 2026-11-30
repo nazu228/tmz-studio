@@ -36,7 +36,7 @@ export default function App() {
             </button>
             <div className="brand-titles">
               <div className="brand-main-title" id="brand-title">
-                TMZ STUDIO <span className="brand-region">(Демо-Город)</span> <span className="version-badge">v1.4.1</span>
+                TMZ STUDIO <span className="brand-region">(Демо-Город)</span> <span className="version-badge">v1.4.2</span>
               </div>
               <div className="brand-sub-title" id="brand-sub">Студия подготовки ведомостей списания ТМЗ (1С:Предприятие)</div>
             </div>
