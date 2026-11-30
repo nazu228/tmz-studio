@@ -23,11 +23,13 @@ fn main() {
             autopilot::autopilot_run,
             autopilot::autopilot_cancel,
             autopilot::autopilot_progress,
+            autopilot::autopilot_open_console,
         ])
         .setup(|app| {
             let listener = TcpListener::bind(("127.0.0.1", 0))?;
             listener.set_nonblocking(true)?;
             let port = listener.local_addr()?.port();
+            app.manage(autopilot::ConsoleUrl(format!("http://127.0.0.1:{port}/")));
             let ui = ui_dir(app);
             println!("TMZ UI server on http://127.0.0.1:{port}/ ({})", ui.display());
 

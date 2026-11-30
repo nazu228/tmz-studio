@@ -18,6 +18,7 @@ import {
   listTargets,
   loadProgress,
   onProgress,
+  openConsoleWindow,
   parseReport,
   pickReportFile,
   runAutopilot,
@@ -63,7 +64,7 @@ function Shell({ embedded, children }: { embedded: boolean; children: ReactNode 
   )
 }
 
-export function AutopilotConsole({ onClose, embedded = false }: { onClose?: () => void; embedded?: boolean }) {
+export function AutopilotConsole({ onClose, embedded = false, standalone = false }: { onClose?: () => void; embedded?: boolean; standalone?: boolean }) {
   const [profile, setProfile] = useState<Profile>(loadProfile)
   const [targets, setTargets] = useState<AutopilotTarget[]>([])
   const [hwnd, setHwnd] = useState<number | null>(null)
@@ -189,9 +190,22 @@ export function AutopilotConsole({ onClose, embedded = false }: { onClose?: () =
     <Shell embedded={embedded}>
         <div className="ap-header">
           <span className="ap-title">🚀 Пульт автопилота 1С</span>
-          {!embedded && onClose && (
-            <button type="button" className="ap-close" onClick={onClose} disabled={running !== null}>✕</button>
-          )}
+          <div className="ap-header-actions">
+            {!standalone && (
+              <button
+                type="button"
+                className="ap-btn"
+                onClick={() => {
+                  void openConsoleWindow().catch((error) => setNotice(String(error)))
+                }}
+              >
+                🪟 В окне
+              </button>
+            )}
+            {!embedded && onClose && (
+              <button type="button" className="ap-close" onClick={onClose} disabled={running !== null}>✕</button>
+            )}
+          </div>
         </div>
 
         <p className="ap-supervised">

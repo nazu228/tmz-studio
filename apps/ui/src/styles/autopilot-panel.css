@@ -41,6 +41,12 @@
   margin-bottom: 10px;
 }
 
+.ap-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .ap-title {
   font-family: var(--font-display);
   font-size: 17px;

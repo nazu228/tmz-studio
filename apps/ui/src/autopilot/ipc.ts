@@ -97,6 +97,10 @@ export async function setWindowTitle(title: string): Promise<string> {
   return invoke<string>('autopilot_set_window_title', { title })
 }
 
+export async function openConsoleWindow(): Promise<void> {
+  await invoke('autopilot_open_console')
+}
+
 export async function listTargets(): Promise<AutopilotTarget[]> {
   return invoke<AutopilotTarget[]>('autopilot_targets')
 }

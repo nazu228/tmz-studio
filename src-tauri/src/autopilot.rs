@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use chrysaor_core::{config, db, molodezhka, policy};
 use chrysaor_uia::engine::{self, CancelFlag, EngineError};
@@ -31,6 +31,41 @@ impl AutopilotState {
             cancel: std::sync::Arc::new(AtomicBool::new(false)),
         }
     }
+}
+
+/// Loopback base URL of the in-process UI server, installed at startup so a
+/// separate always-on-top console window can load the same token-injected UI.
+pub struct ConsoleUrl(pub String);
+
+/// Open the compact always-on-top console (the legacy "пульт" behavior) or
+/// focus the existing one. The window loads the same server origin; the UI
+/// switches to console-only mode via `?console=1`.
+#[tauri::command]
+pub async fn autopilot_open_console(
+    app: AppHandle,
+    url: State<'_, ConsoleUrl>,
+) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("autopilot-console") {
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    let target = format!("{}?console=1", url.0);
+    WebviewWindowBuilder::new(
+        &app,
+        "autopilot-console",
+        WebviewUrl::External(
+            target
+                .parse()
+                .map_err(|error| format!("console url: {error}"))?,
+        ),
+    )
+    .title("TMZ Studio — Пульт автопилота")
+    .inner_size(480.0, 760.0)
+    .min_inner_size(380.0, 520.0)
+    .always_on_top(true)
+    .build()
+    .map_err(|error| format!("console window: {error}"))?;
+    Ok(())
 }
 
 /// Current 1C window title the engine matches exactly.
