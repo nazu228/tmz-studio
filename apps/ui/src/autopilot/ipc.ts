@@ -20,6 +20,7 @@ export interface AutopilotIssue {
 
 export interface AutopilotDocument {
   doc_index: number
+  doc_key: string
   house: string
   doc_date: string
   article: string
@@ -30,11 +31,13 @@ export interface AutopilotDocument {
   status: string
   issues: AutopilotIssue[]
   ready: boolean
+  manual: boolean
   journal: string
   report: unknown
 }
 
 export interface AutopilotQueue {
+  report_id: string
   file: string
   filename: string
   warehouse: string
@@ -43,6 +46,23 @@ export interface AutopilotQueue {
   ready: number
   attention: number
   documents: AutopilotDocument[]
+  saved_path: string
+  saved_at: string
+}
+
+export interface SavedReport {
+  report_id: string
+  filename: string
+  warehouse: string
+  period: string
+  doc_date: string
+  size_bytes: number
+  source_path: string
+  saved_path: string
+  documents_count: number
+  ready_count: number
+  attention_count: number
+  opened_at: string
 }
 
 export interface AutopilotProgress {
@@ -111,6 +131,21 @@ export async function parseReport(
   department: string,
 ): Promise<AutopilotQueue> {
   return invoke<AutopilotQueue>('autopilot_parse', { path, warehouse, department })
+}
+
+/** Recent saved reports (legacy `GET /autopilot/reports`). */
+export async function listReports(): Promise<SavedReport[]> {
+  return invoke<SavedReport[]>('autopilot_reports')
+}
+
+/** Reopen a saved report copy without the original file. */
+export async function reopenReport(reportId: string, department: string): Promise<AutopilotQueue> {
+  return invoke<AutopilotQueue>('autopilot_reopen', { reportId, department })
+}
+
+/** Persist or clear a manual completion mark. */
+export async function setManualMark(reportId: string, docKey: string, marked: boolean): Promise<void> {
+  await invoke('autopilot_set_manual', { reportId, docKey, marked })
 }
 
 export async function runAutopilot(

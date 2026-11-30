@@ -21,12 +21,16 @@ import {
   type AutopilotTarget,
   listTargets,
   loadProgress,
+  listReports,
   onProgress,
   openConsoleWindow,
   parseReport,
   pickReportFile,
+  reopenReport,
   runAutopilot,
+  setManualMark,
   setWindowTitle,
+  type SavedReport,
 } from './ipc'
 
 interface Profile {
@@ -68,6 +72,50 @@ function Shell({ embedded, children }: { embedded: boolean; children: ReactNode 
   )
 }
 
+interface ReportItem {
+  name: string
+  qty: string
+  unit: string
+}
+
+function reportItems(report: unknown): ReportItem[] {
+  const items = (report as { items?: unknown } | null)?.items
+  if (!Array.isArray(items)) return []
+  return items.map((item) => {
+    const value = item as Record<string, unknown>
+    return {
+      name: String(value.matched_1c ?? value.raw_name ?? ''),
+      qty: String(value.qty ?? ''),
+      unit: String(value.unit ?? ''),
+    }
+  })
+}
+
+function ReportRows({ report }: { report: unknown }) {
+  const items = reportItems(report)
+  if (items.length === 0) return <p className="ap-doc-meta">Строки не найдены</p>
+  return (
+    <table className="ap-rows">
+      <thead>
+        <tr>
+          <th>Материал</th>
+          <th>Кол-во</th>
+          <th>Ед.</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((item, index) => (
+          <tr key={index}>
+            <td>{item.name}</td>
+            <td className="font-mono">{item.qty}</td>
+            <td>{item.unit}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
 export function AutopilotConsole({ onClose, embedded = false, standalone = false }: { onClose?: () => void; embedded?: boolean; standalone?: boolean }) {
   const [profile, setProfile] = useState<Profile>(loadProfile)
   const [targets, setTargets] = useState<AutopilotTarget[]>([])
@@ -78,6 +126,8 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   const [progress, setProgress] = useState<AutopilotProgress | null>(null)
   const [results, setResults] = useState<Record<number, AutopilotOutcome>>({})
   const [manualDone, setManualDone] = useState<Record<number, boolean>>({})
+  const [reports, setReports] = useState<SavedReport[]>([])
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({})
   const [paused, setPaused] = useState(false)
   const [stepMode, setStepModeState] = useState(false)
   const [notice, setNotice] = useState('')
@@ -116,6 +166,32 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
       .catch((error) => setNotice(String(error)))
   }, [profile.title])
 
+  const applyQueue = useCallback((parsed: AutopilotQueue) => {
+    setQueue(parsed)
+    setResults({})
+    setProgress(null)
+    setExpanded({})
+    setManualDone(
+      Object.fromEntries(
+        parsed.documents.filter((doc) => doc.manual).map((doc) => [doc.doc_index, true]),
+      ),
+    )
+    if (parsed.documents.length === 0) {
+      setNotice('В отчёте нет документов для заполнения.')
+    }
+  }, [])
+
+  const refreshReports = useCallback(() => {
+    if (!autopilotAvailable()) return
+    listReports()
+      .then((items) => setReports(items))
+      .catch(() => setReports([]))
+  }, [])
+
+  useEffect(() => {
+    refreshReports()
+  }, [refreshReports])
+
   const pickFile = useCallback(async () => {
     setParsing(true)
     setNotice('')
@@ -123,17 +199,32 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
       const path = await pickReportFile()
       if (!path) return
       const parsed = await parseReport(path, profile.warehouse, profile.department)
-      setQueue(parsed)
-      if (parsed.documents.length === 0) {
-        setNotice('В отчёте нет документов для заполнения.')
-      }
+      applyQueue(parsed)
+      refreshReports()
     } catch (error) {
       setQueue(null)
       setNotice(String(error))
     } finally {
       setParsing(false)
     }
-  }, [profile.warehouse, profile.department])
+  }, [profile.warehouse, profile.department, applyQueue, refreshReports])
+
+  const reopenSaved = useCallback(
+    async (report: SavedReport) => {
+      setParsing(true)
+      setNotice('')
+      try {
+        const parsed = await reopenReport(report.report_id, profile.department)
+        applyQueue(parsed)
+        refreshReports()
+      } catch (error) {
+        setNotice(String(error))
+      } finally {
+        setParsing(false)
+      }
+    },
+    [profile.department, applyQueue, refreshReports],
+  )
 
   const togglePause = useCallback(async () => {
     try {
@@ -176,9 +267,19 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
     }
   }, [])
 
-  const markManual = useCallback((doc: AutopilotDocument) => {
-    setManualDone((current) => ({ ...current, [doc.doc_index]: true }))
-  }, [])
+  const markManual = useCallback(
+    async (doc: AutopilotDocument) => {
+      if (!queue) return
+      const next = !manualDone[doc.doc_index]
+      try {
+        await setManualMark(queue.report_id, doc.doc_key, next)
+        setManualDone((current) => ({ ...current, [doc.doc_index]: next }))
+      } catch (error) {
+        setNotice(String(error))
+      }
+    },
+    [queue, manualDone],
+  )
 
   const runDocument = useCallback(async (doc: AutopilotDocument): Promise<AutopilotOutcome | null> => {
     if (hwnd === null) {
@@ -315,10 +416,41 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
           )}
         </div>
 
+        {reports.length > 0 && (
+          <div className="ap-saved">
+            <div className="ap-saved-title">Сохранённые отчёты</div>
+            {reports.slice(0, 6).map((report) => (
+              <div key={report.report_id} className="ap-saved-row">
+                <span className="ap-saved-name" title={report.source_path}>{report.filename}</span>
+                <span className="ap-saved-meta">
+                  {report.warehouse} · {report.period} · {report.documents_count} док.
+                </span>
+                <button
+                  type="button"
+                  className="ap-btn"
+                  onClick={() => void reopenSaved(report)}
+                  disabled={parsing || running !== null}
+                >
+                  Открыть
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         {notice && <p className="ap-notice">{notice}</p>}
 
         {queue && queue.documents.length > 0 && (
           <>
+            <div className="ap-summary">
+              <span className="ap-summary-name">{queue.filename}</span>
+              <span>
+                {queue.documents.length} док. ·{' '}
+                {queue.documents.reduce((sum, doc) => sum + doc.items_count, 0)} строк
+              </span>
+              <span className="ap-chip ok">готово {queue.ready}</span>
+              {queue.attention > 0 && <span className="ap-chip warn">внимание {queue.attention}</span>}
+            </div>
             <div className="ap-row">
               <button
                 type="button"
@@ -358,11 +490,18 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                       <button
                         type="button"
                         className="ap-btn"
-                        onClick={() => markManual(doc)}
-                        disabled={running !== null || outcome?.success === true || manualDone[doc.doc_index] === true}
+                        onClick={() => void markManual(doc)}
+                        disabled={running !== null}
                         title="Оператор закрыл документ вручную"
                       >
-                        Учтено вручную
+                        {manualDone[doc.doc_index] ? 'Снять отметку' : 'Учтено вручную'}
+                      </button>
+                      <button
+                        type="button"
+                        className="ap-btn"
+                        onClick={() => setExpanded((current) => ({ ...current, [doc.doc_index]: !current[doc.doc_index] }))}
+                      >
+                        {expanded[doc.doc_index] ? 'Скрыть строки' : 'Строки'}
                       </button>
                       <button
                         type="button"
@@ -373,6 +512,7 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                         ▶ Заполнить
                       </button>
                     </div>
+                    {expanded[doc.doc_index] && <ReportRows report={doc.report} />}
                     {outcome && !outcome.success && outcome.error && (
                       <p className="ap-doc-error">{outcome.error}</p>
                     )}

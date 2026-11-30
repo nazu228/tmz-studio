@@ -11,7 +11,7 @@ use crate::config;
 use crate::molodezhka::{DEFAULT_EXPENSE_ARTICLES, DEFAULT_HOUSES};
 use crate::py_str::splitlines;
 use rusqlite::{params, Connection, OpenFlags};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -165,13 +165,73 @@ CREATE TABLE IF NOT EXISTS autopilot_sessions (
 );
 "#;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 1;
+/// Report workspace (legacy `report_workspace.py`): saved report copies,
+/// their parse metadata, and manual completion marks. Added in schema 2.
+const AUTOPILOT_SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS autopilot_reports (
+    sha256 TEXT PRIMARY KEY,
+    filename TEXT NOT NULL,
+    warehouse TEXT NOT NULL,
+    period TEXT,
+    doc_date TEXT,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    source_path TEXT,
+    saved_path TEXT,
+    documents_count INTEGER NOT NULL DEFAULT 0,
+    ready_count INTEGER NOT NULL DEFAULT 0,
+    attention_count INTEGER NOT NULL DEFAULT 0,
+    opened_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS autopilot_manual_marks (
+    report_id TEXT NOT NULL,
+    doc_key TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (report_id, doc_key)
+);
+"#;
+
+pub const CURRENT_SCHEMA_VERSION: i64 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacyImport {
     pub source: PathBuf,
     pub target: PathBuf,
     pub bytes: u64,
+}
+
+/// One saved report copy in the local workspace (legacy
+/// `report_workspace.reports`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedReport {
+    pub sha256: String,
+    pub filename: String,
+    pub warehouse: String,
+    pub period: String,
+    pub doc_date: String,
+    pub size_bytes: u64,
+    pub source_path: String,
+    pub saved_path: String,
+    pub documents_count: usize,
+    pub ready_count: usize,
+    pub attention_count: usize,
+    pub opened_at: String,
+}
+
+fn saved_report_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SavedReport> {
+    Ok(SavedReport {
+        sha256: row.get(0)?,
+        filename: row.get(1)?,
+        warehouse: row.get(2)?,
+        period: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+        doc_date: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        size_bytes: row.get::<_, i64>(5)? as u64,
+        source_path: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+        saved_path: row.get::<_, Option<String>>(7)?.unwrap_or_default(),
+        documents_count: row.get::<_, i64>(8)? as usize,
+        ready_count: row.get::<_, i64>(9)? as usize,
+        attention_count: row.get::<_, i64>(10)? as usize,
+        opened_at: row.get(11)?,
+    })
 }
 
 fn newer_schema_error(version: i64) -> String {
@@ -384,6 +444,14 @@ impl Db {
             0 => {
                 tx.execute_batch(SCHEMA_SQL)
                     .map_err(|error| error.to_string())?;
+                tx.execute_batch(AUTOPILOT_SCHEMA_SQL)
+                    .map_err(|error| error.to_string())?;
+                tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
+                    .map_err(|error| error.to_string())?;
+            }
+            1 => {
+                tx.execute_batch(AUTOPILOT_SCHEMA_SQL)
+                    .map_err(|error| error.to_string())?;
                 tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
                     .map_err(|error| error.to_string())?;
             }
@@ -524,6 +592,144 @@ impl Db {
             });
         }
         Ok(orgs)
+    }
+
+    /// Save (or refresh) the report workspace record after a successful parse.
+    pub fn upsert_saved_report(&self, report: &SavedReport) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO autopilot_reports
+                 (sha256, filename, warehouse, period, doc_date, size_bytes,
+                  source_path, saved_path, documents_count, ready_count,
+                  attention_count, opened_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT(sha256) DO UPDATE SET
+                   filename = excluded.filename,
+                   warehouse = excluded.warehouse,
+                   period = excluded.period,
+                   doc_date = excluded.doc_date,
+                   size_bytes = excluded.size_bytes,
+                   source_path = excluded.source_path,
+                   saved_path = excluded.saved_path,
+                   documents_count = excluded.documents_count,
+                   ready_count = excluded.ready_count,
+                   attention_count = excluded.attention_count,
+                   opened_at = excluded.opened_at",
+                params![
+                    report.sha256,
+                    report.filename,
+                    report.warehouse,
+                    report.period,
+                    report.doc_date,
+                    report.size_bytes as i64,
+                    report.source_path,
+                    report.saved_path,
+                    report.documents_count as i64,
+                    report.ready_count as i64,
+                    report.attention_count as i64,
+                    report.opened_at,
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    /// Mark a saved report as opened (the workspace list is newest-first).
+    pub fn touch_saved_report(&self, sha256: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE autopilot_reports SET opened_at = ?2 WHERE sha256 = ?1",
+                params![sha256, chrono::Utc::now().to_rfc3339()],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn saved_report(&self, sha256: &str) -> Result<Option<SavedReport>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT sha256, filename, warehouse, period, doc_date, size_bytes,
+                        source_path, saved_path, documents_count, ready_count,
+                        attention_count, opened_at
+                 FROM autopilot_reports WHERE sha256 = ?1",
+            )
+            .map_err(|error| error.to_string())?;
+        let mut rows = stmt
+            .query_map([sha256], saved_report_from_row)
+            .map_err(|error| error.to_string())?;
+        match rows.next() {
+            Some(row) => Ok(Some(row.map_err(|error| error.to_string())?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn saved_reports(&self, limit: usize) -> Result<Vec<SavedReport>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT sha256, filename, warehouse, period, doc_date, size_bytes,
+                        source_path, saved_path, documents_count, ready_count,
+                        attention_count, opened_at
+                 FROM autopilot_reports
+                 ORDER BY opened_at DESC, rowid DESC LIMIT ?1",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map([limit as i64], saved_report_from_row)
+            .map_err(|error| error.to_string())?;
+        let mut collected = Vec::new();
+        for row in rows {
+            collected.push(row.map_err(|error| error.to_string())?);
+        }
+        Ok(collected)
+    }
+
+    /// Persist a manual completion mark (legacy `manual_marks.py`). A report
+    /// may be marked manually only while it is not posted; posting is not
+    /// ported, so the mark is always local and reversible.
+    pub fn set_manual_mark(
+        &self,
+        report_id: &str,
+        doc_key: &str,
+        marked: bool,
+    ) -> Result<(), String> {
+        if marked {
+            self.conn
+                .execute(
+                    "INSERT OR IGNORE INTO autopilot_manual_marks
+                     (report_id, doc_key, created_at) VALUES (?1, ?2, ?3)",
+                    params![report_id, doc_key, chrono::Utc::now().to_rfc3339()],
+                )
+                .map_err(|error| error.to_string())?;
+        } else {
+            self.conn
+                .execute(
+                    "DELETE FROM autopilot_manual_marks
+                     WHERE report_id = ?1 AND doc_key = ?2",
+                    params![report_id, doc_key],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn manual_marks(&self, report_id: &str) -> Result<BTreeSet<String>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT doc_key FROM autopilot_manual_marks
+                 WHERE report_id = ?1 ORDER BY doc_key",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map([report_id], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?;
+        let mut marks = BTreeSet::new();
+        for row in rows {
+            marks.insert(row.map_err(|error| error.to_string())?);
+        }
+        Ok(marks)
     }
 
     /// Seeded once, exactly like `MolodezhkaKnowledgeBase.init_kb_tables`.
@@ -1118,7 +1324,7 @@ mod tests {
         assert!(
             backups
                 .iter()
-                .any(|name| name.starts_with("database-v0-to-v1-")),
+                .any(|name| name.starts_with(&format!("database-v0-to-v{CURRENT_SCHEMA_VERSION}-"))),
             "{backups:?}"
         );
         let kb_houses: i64 = db
@@ -1233,7 +1439,7 @@ mod tests {
         assert!(
             backups
                 .iter()
-                .any(|name| name.starts_with("database-v0-to-v1-")),
+                .any(|name| name.starts_with(&format!("database-v0-to-v{CURRENT_SCHEMA_VERSION}-"))),
             "{backups:?}"
         );
         assert!(import_legacy_database_from(&app_dir, &source)
@@ -1272,6 +1478,90 @@ mod tests {
         assert_eq!(gorod.warehouses.to_vec(), vec!["Склад А", "Склад Б"]);
         assert_eq!(gorod.col_widths.to_vec(), vec![1.0, 2.0]);
         assert!(gorod.dir_path.ends_with("gorod"));
+        let _ = std::fs::remove_dir_all(&app_dir);
+    }
+
+    #[test]
+    fn saved_reports_and_manual_marks_roundtrip() {
+        let app_dir = temp_dir("report-workspace");
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
+        let report = SavedReport {
+            sha256: "abc123".into(),
+            filename: "report.xls".into(),
+            warehouse: "Молодежка".into(),
+            period: "Ноябрь 2026".into(),
+            doc_date: "24.11.2026".into(),
+            size_bytes: 4096,
+            source_path: "C:/src/report.xls".into(),
+            saved_path: "C:/app/report.xls".into(),
+            documents_count: 3,
+            ready_count: 2,
+            attention_count: 1,
+            opened_at: "2026-11-30T12:00:00+00:00".into(),
+        };
+        db.upsert_saved_report(&report).expect("save");
+        assert_eq!(db.saved_report("abc123").expect("get"), Some(report.clone()));
+        assert_eq!(db.saved_reports(10).expect("list"), vec![report]);
+        assert!(db.manual_marks("abc123").expect("marks").is_empty());
+        db.set_manual_mark("abc123", "Дом 1|Статья", true)
+            .expect("mark");
+        assert!(db
+            .manual_marks("abc123")
+            .expect("marks")
+            .contains("Дом 1|Статья"));
+        db.set_manual_mark("abc123", "Дом 1|Статья", false)
+            .expect("unmark");
+        assert!(db.manual_marks("abc123").expect("marks").is_empty());
+        let _ = std::fs::remove_dir_all(&app_dir);
+    }
+
+    #[test]
+    fn schema_one_upgrades_to_two_without_data_loss() {
+        let app_dir = temp_dir("schema-v2");
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
+        let before: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM organizations", [], |row| row.get(0))
+            .expect("orgs before");
+        db.conn
+            .execute_batch(
+                "DROP TABLE autopilot_reports;
+                 DROP TABLE autopilot_manual_marks;
+                 PRAGMA user_version = 1;",
+            )
+            .expect("simulate schema 1");
+        drop(db);
+
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("reopen");
+        let version: i64 = db
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("version");
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
+        let after: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM organizations", [], |row| row.get(0))
+            .expect("orgs after");
+        assert_eq!(before, after);
+        let tables: i64 = db
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+                 AND name IN ('autopilot_reports', 'autopilot_manual_marks')",
+                [],
+                |row| row.get(0),
+            )
+            .expect("new tables");
+        assert_eq!(tables, 2);
+        let backups: Vec<String> = std::fs::read_dir(app_dir.join("backups"))
+            .expect("backups")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            backups.iter().any(|name| name.starts_with("database-v1-to-v2-")),
+            "{backups:?}"
+        );
         let _ = std::fs::remove_dir_all(&app_dir);
     }
 }

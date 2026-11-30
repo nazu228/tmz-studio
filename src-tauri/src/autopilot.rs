@@ -6,9 +6,11 @@
 //! (window title, department, warehouse) is per-deployment data the user
 //! owns; nothing here widens the engine's guards.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use chrysaor_core::{config, db, molodezhka, policy};
@@ -97,10 +99,16 @@ pub fn autopilot_targets() -> Vec<Value> {
         .collect()
 }
 
+/// Stable identity of a document inside a report: manual marks survive a
+/// re-parse because the key is house + article, not the row order.
+fn doc_key(doc: &molodezhka::ReportDocument) -> String {
+    format!("{}|{}", doc.house_name, doc.expense_article_1c)
+}
+
 /// One queue entry: what the UI shows plus the exact engine payload.
 /// The journal name is derived from the document digest, so reopening the
 /// same document resumes it (the engine refuses digests that changed).
-fn queue_entry(doc: &molodezhka::ReportDocument, department: &str) -> Value {
+fn queue_entry(doc: &molodezhka::ReportDocument, department: &str, manual: bool) -> Value {
     let mut report = doc.to_json();
     report["department_1c"] = json!(department);
     let expected = policy::ExpectedDocument::from_report(&report);
@@ -110,6 +118,7 @@ fn queue_entry(doc: &molodezhka::ReportDocument, department: &str) -> Value {
     };
     json!({
         "doc_index": doc.doc_index,
+        "doc_key": doc_key(doc),
         "house": doc.house_name,
         "doc_date": doc.doc_date,
         "article": doc.expense_article_1c,
@@ -120,6 +129,7 @@ fn queue_entry(doc: &molodezhka::ReportDocument, department: &str) -> Value {
         "status": doc.status,
         "issues": doc.issues.iter().map(policy::Issue::to_json).collect::<Vec<_>>(),
         "ready": ready,
+        "manual": manual,
         "journal": journal,
         "report": report,
     })
@@ -134,6 +144,118 @@ fn journal_path(digest: &str) -> String {
         .into_owned()
 }
 
+fn file_sha256(path: &str) -> Result<(String, u64), String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("read {path}: {error}"))?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    Ok((format!("{:x}", hasher.finalize()), bytes.len() as u64))
+}
+
+/// Keep a copy of every loaded report, like `report_workspace.save_path`:
+/// reopening works even if the user removes the original file.
+fn save_report_copy(app_dir: &Path, sha: &str, source: &str) -> Result<String, String> {
+    let dir = app_dir.join("autopilot").join("reports");
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let extension = Path::new(source)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("xls");
+    let target = dir.join(format!("{sha}.{extension}"));
+    if !target.is_file() {
+        std::fs::copy(source, &target).map_err(|error| error.to_string())?;
+    }
+    Ok(target.to_string_lossy().into_owned())
+}
+
+fn report_json(report: &db::SavedReport) -> Value {
+    json!({
+        "report_id": report.sha256,
+        "filename": report.filename,
+        "warehouse": report.warehouse,
+        "period": report.period,
+        "doc_date": report.doc_date,
+        "size_bytes": report.size_bytes,
+        "source_path": report.source_path,
+        "saved_path": report.saved_path,
+        "documents_count": report.documents_count,
+        "ready_count": report.ready_count,
+        "attention_count": report.attention_count,
+        "opened_at": report.opened_at,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_queue(
+    database: &db::Db,
+    path: &str,
+    warehouse: &str,
+    department: &str,
+    report_id_hint: Option<&str>,
+    persist: bool,
+    app_dir: &Path,
+    display_filename: Option<&str>,
+) -> Result<Value, String> {
+    let summary = molodezhka::parse_file(database, path, warehouse, None)?;
+    let (sha, size) = file_sha256(path)?;
+    let report_id = report_id_hint.map(str::to_owned).unwrap_or_else(|| sha.clone());
+    let filename = display_filename
+        .map(str::to_owned)
+        .unwrap_or_else(|| summary.filename.clone());
+    let (saved_path, saved_at) = if persist {
+        (
+            save_report_copy(app_dir, &sha, path)?,
+            chrono::Utc::now().to_rfc3339(),
+        )
+    } else {
+        (path.to_string(), String::new())
+    };
+    let marks = database.manual_marks(&report_id)?;
+    let documents: Vec<Value> = summary
+        .documents
+        .iter()
+        .map(|doc| queue_entry(doc, department, marks.contains(&doc_key(doc))))
+        .collect();
+    let ready = documents
+        .iter()
+        .filter(|doc| doc["ready"].as_bool().unwrap_or(false))
+        .count();
+    let attention = documents.len() - ready;
+    if persist {
+        let doc_date = summary
+            .documents
+            .first()
+            .map(|doc| doc.doc_date.clone())
+            .unwrap_or_default();
+        database.upsert_saved_report(&db::SavedReport {
+            sha256: report_id.clone(),
+            filename: filename.clone(),
+            warehouse: summary.warehouse.clone(),
+            period: summary.period.clone(),
+            doc_date,
+            size_bytes: size,
+            source_path: path.to_string(),
+            saved_path: saved_path.clone(),
+            documents_count: documents.len(),
+            ready_count: ready,
+            attention_count: attention,
+            opened_at: saved_at.clone(),
+        })?;
+    }
+    Ok(json!({
+        "report_id": report_id,
+        "file": summary.file_path,
+        "filename": filename,
+        "warehouse": summary.warehouse,
+        "period": summary.period,
+        "total_docs": summary.total_docs,
+        "ready": ready,
+        "attention": attention,
+        "documents": documents,
+        "saved_path": saved_path,
+        "saved_at": saved_at,
+    }))
+}
+
 /// Parse a source `.xls`/`.xlsx` report into the fill queue. Pure read:
 /// the knowledge base (catalog, houses, articles) comes from the local
 /// database, nothing is sent to 1C.
@@ -145,28 +267,85 @@ pub async fn autopilot_parse(
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let app_dir = config::app_data_dir()?;
-        let samples_dir = app_dir.join("samples");
-        let database = db::Db::open(&app_dir, &samples_dir)?;
-        let summary = molodezhka::parse_file(&database, &path, &warehouse, None)?;
-        let documents: Vec<Value> = summary
-            .documents
-            .iter()
-            .map(|doc| queue_entry(doc, &department))
-            .collect();
-        let ready = documents
-            .iter()
-            .filter(|doc| doc["ready"].as_bool().unwrap_or(false))
-            .count();
-        let attention = documents.len() - ready;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        build_queue(
+            &database,
+            &path,
+            &warehouse,
+            &department,
+            None,
+            true,
+            &app_dir,
+            None,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Recent saved reports (legacy `GET /autopilot/reports`).
+#[tauri::command]
+pub async fn autopilot_reports() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let app_dir = config::app_data_dir()?;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        let reports = database.saved_reports(20)?;
+        Ok(json!(
+            reports.iter().map(report_json).collect::<Vec<Value>>()
+        ))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Reopen a saved report copy (legacy `POST /autopilot/reopen`).
+#[tauri::command]
+pub async fn autopilot_reopen(report_id: String, department: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_dir = config::app_data_dir()?;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        let record = database
+            .saved_report(&report_id)?
+            .ok_or_else(|| format!("Отчёт {report_id} не найден"))?;
+        if record.saved_path.is_empty() || !Path::new(&record.saved_path).is_file() {
+            return Err(format!(
+                "Сохранённая копия отчёта не найдена: {}",
+                record.saved_path
+            ));
+        }
+        let result = build_queue(
+            &database,
+            &record.saved_path,
+            &record.warehouse,
+            &department,
+            Some(&record.sha256),
+            false,
+            &app_dir,
+            Some(&record.filename),
+        )?;
+        database.touch_saved_report(&report_id)?;
+        Ok(result)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Persist or clear a manual completion mark (legacy `manual_marks.py`).
+#[tauri::command]
+pub async fn autopilot_set_manual(
+    report_id: String,
+    doc_key: String,
+    marked: bool,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_dir = config::app_data_dir()?;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        database.set_manual_mark(&report_id, &doc_key, marked)?;
         Ok(json!({
-            "file": summary.file_path,
-            "filename": summary.filename,
-            "warehouse": summary.warehouse,
-            "period": summary.period,
-            "total_docs": summary.total_docs,
-            "ready": ready,
-            "attention": attention,
-            "documents": documents,
+            "success": true,
+            "report_id": report_id,
+            "doc_key": doc_key,
+            "marked": marked,
         }))
     })
     .await

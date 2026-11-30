@@ -22,14 +22,14 @@ operator functions missing; **Missing** — not ported yet.
 | Start single document | `start_queue(single_only=True)` | Done | per-doc button |
 | Start all ready documents | `start_queue(ready_only=True)` | Done | bulk button |
 | Start from an index | `start_queue(start_index=...)` | Missing | no queue-level session |
-| Step-by-step mode | `step_by_step` | Missing | no pause/step control |
-| Pause / resume | `Controller.pause/resume` | Missing | only stop exists |
-| Next step | `trigger_next_step`, Pause hotkey | Missing | |
+| Step-by-step mode | `step_by_step` | Done | pause/step control |
+| Pause / resume | `Controller.pause/resume` | Done | `autopilot_pause/resume` |
+| Next step | `trigger_next_step`, Pause hotkey | Done | `autopilot_next_step` |
 | Retry document | console retry button | Partial | manual re-run works |
 | Stop | `stop`, Esc hotkey | Partial | stop after row; no global Esc |
-| Manual completion («Учтено вручную») | `manual_completed` journal state (94 uses) | Missing | console cannot mark a document done manually |
+| Manual completion («Учтено вручную») | `manual_completed` journal state (94 uses) | Done | persisted `autopilot_set_manual` marks |
 | Manual skip | `manual_skip_indices` | Missing | |
-| Source guard (report file digest / queue identity) | `verify_report_source`, `source_guard` | Partial | expected digest only; no source-file digest |
+| Source guard (report file digest / queue identity) | `verify_report_source`, `source_guard` | Partial | report copy keyed by sha256; engine still checks expected digest only |
 | Single-session lease | `_SessionLease` | Done | Tauri single process |
 
 ## 2. Journal / history / recovery
@@ -48,14 +48,14 @@ operator functions missing; **Missing** — not ported yet.
 
 | Function | Legacy reference | Status | Notes |
 |---|---|---|---|
-| Reports list | `GET /autopilot/reports` | Missing | file picker only |
-| Upload report | `POST /autopilot/upload` | Missing | picker reads a path |
-| Load report | `POST /autopilot/load` | Done | parse by path |
-| Reopen saved report | `POST /autopilot/reopen` | Missing | |
-| Save report copy | `save_path_as` | Missing | |
-| Report summary | `POST /autopilot/report-summary` | Missing | |
-| Report rows view | `POST /autopilot/report-view` | Missing | |
-| Manual marks | `manual_marks.py`, `/manual-marks` | Missing | |
+| Reports list | `GET /autopilot/reports` | Done | `autopilot_reports` saved workspace |
+| Upload report | `POST /autopilot/upload` | Done | picker copies into the workspace |
+| Load report | `POST /autopilot/load` | Done | `autopilot_parse` |
+| Reopen saved report | `POST /autopilot/reopen` | Done | `autopilot_reopen` from the saved copy |
+| Save report copy | `save_path_as` | Done | automatic copy under `autopilot/reports/<sha>` |
+| Report summary | `POST /autopilot/report-summary` | Done | queue summary + per-document counts |
+| Report rows view | `POST /autopilot/report-view` | Done | expandable rows (name/qty/unit) |
+| Manual marks | `manual_marks.py`, `/manual-marks` | Done | persisted `autopilot_manual_marks` |
 
 ## 4. Knowledge base / management
 
