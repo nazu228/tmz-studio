@@ -57,13 +57,21 @@ export interface AutopilotProgress {
   creation_intent: boolean
 }
 
+export interface AutopilotVerifyCheck {
+  field?: string
+  expected?: unknown
+  actual?: unknown
+  status?: string
+  source?: string
+}
+
 export interface AutopilotOutcome {
   success: boolean
   code?: number
   error?: string
   rows?: number
   costs?: string
-  verify?: { ok?: boolean }
+  verify?: { ok?: boolean; checks?: AutopilotVerifyCheck[] }
   elapsed_ms?: number
 }
 

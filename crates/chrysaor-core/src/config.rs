@@ -7,6 +7,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::path::PathBuf;
+use std::sync::RwLock;
 
 pub const APP_VERSION: &str = "1.2.1";
 pub const RELEASE_DATE: &str = "30 ноября 2026";
@@ -60,7 +61,7 @@ pub fn app_data_dir() -> Result<PathBuf, String> {
     Ok(PathBuf::from(local).join("Chrysaor"))
 }
 
-fn reports_home() -> PathBuf {
+pub(crate) fn reports_home() -> PathBuf {
     match std::env::var_os("CHRYSAOR_REPORTS_HOME") {
         Some(home) => PathBuf::from(home),
         None => app_data_dir()
@@ -69,7 +70,28 @@ fn reports_home() -> PathBuf {
     }
 }
 
+/// The desktop app installs the organizations stored in the local database
+/// (the imported legacy profile or a user-edited one) exactly once at boot.
+/// `None` keeps the built-in demo definitions for a fresh install and for the
+/// parity harness.
+static PROFILE: RwLock<Option<Vec<Organization>>> = RwLock::new(None);
+
+pub fn install_organizations(orgs: Vec<Organization>) {
+    if let Ok(mut profile) = PROFILE.write() {
+        *profile = Some(orgs);
+    }
+}
+
 pub fn org_definitions() -> Vec<Organization> {
+    if let Ok(profile) = PROFILE.read() {
+        if let Some(orgs) = profile.as_ref() {
+            return orgs.clone();
+        }
+    }
+    builtin_org_definitions()
+}
+
+fn builtin_org_definitions() -> Vec<Organization> {
     let home = reports_home();
     vec![
         Organization {

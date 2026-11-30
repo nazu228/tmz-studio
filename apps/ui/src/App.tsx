@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { bootLegacy } from './legacy/boot'
 import { AutopilotConsole } from './autopilot/AutopilotConsole'
 
@@ -16,7 +16,6 @@ import { AutopilotConsole } from './autopilot/AutopilotConsole'
  *   - autopilot tab content (Phase 4, Rust core)
  */
 export default function App() {
-  const [autopilotOpen, setAutopilotOpen] = useState(false)
   useEffect(() => {
     void bootLegacy()
   }, [])
@@ -59,7 +58,7 @@ export default function App() {
             <button type="button" className="btn-header" id="btn-history" title="Открыть журнал сформированных ведомостей">
               📜 Журнал
             </button>
-            <button type="button" className="btn-header" id="btn-autopilot" title="Пульт автопилота: заполнить документы в 1С из отчёта" onClick={() => setAutopilotOpen(true)}>
+            <button type="button" className="btn-header" id="btn-autopilot" title="Пульт автопилота: заполнить документы в 1С из отчёта" onClick={() => document.getElementById('tab-btn-autopilot')?.click()}>
               🚀 Автопилот
             </button>
 
@@ -167,7 +166,7 @@ export default function App() {
             ℹ️ РЕГЛАМЕНТ И СПРАВКА
           </button>
           <button type="button" className="tab-btn" id="tab-btn-autopilot" data-tab="autopilot" style={{ borderColor: 'rgba(16, 185, 129, 0.4)', background: 'rgba(16, 185, 129, 0.08)' }}>
-            🚀 1С АВТОПИЛОТ (ДЕМО)
+            🚀 1С АВТОПИЛОТ
           </button>
         </nav>
 
@@ -310,12 +309,7 @@ export default function App() {
         </div>
 
         <div className="tab-content" id="tab-autopilot">
-          <div className="autopilot-hero">
-            <div className="autopilot-hero-text">
-              <h2>🚀 АВТОПИЛОТ 1С: СПИСАНИЕ «ДЕМО»</h2>
-              <p>Раздел переносится на движок Rust и вернётся в одной из следующих фаз миграции.</p>
-            </div>
-          </div>
+          <AutopilotConsole embedded />
         </div>
       </div>
 
@@ -419,8 +413,6 @@ export default function App() {
           </div>
         </div>
       </div>
-
-      {autopilotOpen && <AutopilotConsole onClose={() => setAutopilotOpen(false)} />}
     </>
   )
 }

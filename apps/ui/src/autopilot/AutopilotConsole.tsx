@@ -6,7 +6,7 @@
  * выбирает отчёт, показывает очередь и живой прогресс.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   autopilotAvailable,
   cancelAutopilot,
@@ -52,7 +52,18 @@ function loadProfile(): Profile {
   return DEFAULT_PROFILE
 }
 
-export function AutopilotConsole({ onClose }: { onClose: () => void }) {
+function Shell({ embedded, children }: { embedded: boolean; children: ReactNode }) {
+  if (embedded) {
+    return <div className="autopilot-panel autopilot-panel-embedded">{children}</div>
+  }
+  return (
+    <div className="autopilot-overlay">
+      <div className="autopilot-panel">{children}</div>
+    </div>
+  )
+}
+
+export function AutopilotConsole({ onClose, embedded = false }: { onClose?: () => void; embedded?: boolean }) {
   const [profile, setProfile] = useState<Profile>(loadProfile)
   const [targets, setTargets] = useState<AutopilotTarget[]>([])
   const [hwnd, setHwnd] = useState<number | null>(null)
@@ -116,10 +127,10 @@ export function AutopilotConsole({ onClose }: { onClose: () => void }) {
     }
   }, [profile.warehouse, profile.department])
 
-  const runDocument = useCallback(async (doc: AutopilotDocument) => {
+  const runDocument = useCallback(async (doc: AutopilotDocument): Promise<AutopilotOutcome | null> => {
     if (hwnd === null) {
       setNotice('Сначала выбери окно 1С.')
-      return
+      return null
     }
     setNotice('')
     setRunning({ doc, rows: doc.items_count })
@@ -132,8 +143,10 @@ export function AutopilotConsole({ onClose }: { onClose: () => void }) {
       if (!outcome.success && outcome.error) {
         setNotice(outcome.error)
       }
+      return outcome
     } catch (error) {
       setNotice(String(error))
+      return null
     } finally {
       setRunning(null)
     }
@@ -147,9 +160,8 @@ export function AutopilotConsole({ onClose }: { onClose: () => void }) {
       const done = results[doc.doc_index]
       if (!doc.ready || done?.success) continue
       // eslint-disable-next-line no-await-in-loop
-      await runDocument(doc)
-      const failed = !results[doc.doc_index]?.success
-      if (failed) break
+      const outcome = await runDocument(doc)
+      if (!outcome?.success) break
     }
   }, [queue, results, runDocument])
 
@@ -159,26 +171,27 @@ export function AutopilotConsole({ onClose }: { onClose: () => void }) {
 
   if (!autopilotAvailable()) {
     return (
-      <div className="autopilot-overlay">
-        <div className="autopilot-panel">
-          <div className="ap-header">
-            <span className="ap-title">🚀 Пульт автопилота 1С</span>
+      <Shell embedded={embedded}>
+        <div className="ap-header">
+          <span className="ap-title">🚀 Пульт автопилота 1С</span>
+          {!embedded && onClose && (
             <button type="button" className="ap-close" onClick={onClose}>✕</button>
-          </div>
-          <p className="ap-notice">Пульт работает только внутри приложения TMZ Studio.</p>
+          )}
         </div>
-      </div>
+        <p className="ap-notice">Пульт работает только внутри приложения TMZ Studio.</p>
+      </Shell>
     )
   }
 
   const rowsDone = progress ? progress.add_intents.length : 0
 
   return (
-    <div className="autopilot-overlay">
-      <div className="autopilot-panel">
+    <Shell embedded={embedded}>
         <div className="ap-header">
           <span className="ap-title">🚀 Пульт автопилота 1С</span>
-          <button type="button" className="ap-close" onClick={onClose} disabled={running !== null}>✕</button>
+          {!embedded && onClose && (
+            <button type="button" className="ap-close" onClick={onClose} disabled={running !== null}>✕</button>
+          )}
         </div>
 
         <p className="ap-supervised">
@@ -275,6 +288,28 @@ export function AutopilotConsole({ onClose }: { onClose: () => void }) {
                         ▶ Заполнить
                       </button>
                     </div>
+                    {outcome && !outcome.success && outcome.error && (
+                      <p className="ap-doc-error">{outcome.error}</p>
+                    )}
+                    {outcome?.verify?.checks && outcome.verify.checks.length > 0 && (
+                      <details className="ap-checks">
+                        <summary>
+                          Проверки: {outcome.verify.checks.filter((check) => check.status === 'ok').length} ок
+                          {' / '}
+                          {outcome.verify.checks.filter((check) => check.status !== 'ok').length} с замечаниями
+                        </summary>
+                        <ul>
+                          {outcome.verify.checks.map((check, index) => (
+                            <li key={index} className={check.status === 'ok' ? 'ok' : 'warn'}>
+                              {check.field ?? 'проверка'}: {check.status ?? '?'}
+                              {check.status !== 'ok' && check.expected !== undefined && (
+                                <> — ждали {String(check.expected)}, в 1С {String(check.actual)}</>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
                     {!doc.ready && doc.issues.length > 0 && (
                       <ul className="ap-issues">
                         {doc.issues.slice(0, 4).map((issue, index) => (
@@ -312,7 +347,6 @@ export function AutopilotConsole({ onClose }: { onClose: () => void }) {
             Готово — черновок заполнен и сверен. Закрой его в 1С <b>без сохранения</b>.
           </p>
         )}
-      </div>
-    </div>
+    </Shell>
   )
 }

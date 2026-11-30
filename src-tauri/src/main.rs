@@ -49,6 +49,13 @@ fn main() {
                     import.bytes
                 );
             }
+            if let Ok(organizations) = database.organization_profile() {
+                if !organizations.is_empty() {
+                    let count = organizations.len();
+                    config::install_organizations(organizations);
+                    println!("loaded {count} organizations from the local database");
+                }
+            }
             drop(database);
 
             let server_config = Config {

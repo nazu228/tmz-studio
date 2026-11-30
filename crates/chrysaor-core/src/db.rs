@@ -19,6 +19,13 @@ pub fn db_path(app_dir: &Path) -> PathBuf {
     app_dir.join("database").join("database.sqlite")
 }
 
+/// The installed profile is built once per process; leaking keeps the legacy
+/// `&'static` `Organization` shape without a lifetime refactor of the Excel
+/// engine.
+fn leak_str(value: String) -> &'static str {
+    Box::leak(value.into_boxed_str())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HouseEntry {
     pub name: String,
@@ -430,6 +437,93 @@ impl Db {
                 .map_err(|error| error.to_string())?;
         }
         Ok(())
+    }
+
+    /// Domain organizations stored in the local database. The desktop shell
+    /// installs these at boot so the UI and the Excel engine use the imported
+    /// legacy profile (real names, warehouses, titles, widths) instead of the
+    /// built-in demo definitions. Strings are leaked once: the profile lives
+    /// for the whole process and `Organization` keeps the legacy `&'static`
+    /// shape used by the Excel engine.
+    pub fn organization_profile(&self) -> Result<Vec<config::Organization>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT key, name, label, short_name, section, badge_zone, responsible,
+                        file_prefix, title_sheet1, title_sheet2, sheet1_name, sheet2_name,
+                        footer_org, col_widths
+                 FROM organizations ORDER BY rowid",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                let mut fields = Vec::with_capacity(14);
+                for index in 0..14 {
+                    fields.push(row.get::<_, Option<String>>(index)?);
+                }
+                Ok(fields)
+            })
+            .map_err(|error| error.to_string())?;
+        let mut collected: Vec<Vec<Option<String>>> = Vec::new();
+        for row in rows {
+            collected.push(row.map_err(|error| error.to_string())?);
+        }
+        drop(stmt);
+
+        let mut orgs = Vec::with_capacity(collected.len());
+        for fields in collected {
+            let field = |index: usize| fields[index].clone().unwrap_or_default();
+            let key = field(0);
+            if key.is_empty() {
+                continue;
+            }
+            let warehouses: Vec<String> = {
+                let mut stmt = self
+                    .conn
+                    .prepare(
+                        "SELECT name FROM warehouses WHERE org_key = ?1
+                         ORDER BY display_order, id",
+                    )
+                    .map_err(|error| error.to_string())?;
+                let rows = stmt
+                    .query_map([&key], |row| row.get::<_, String>(0))
+                    .map_err(|error| error.to_string())?;
+                let mut names = Vec::new();
+                for name in rows {
+                    names.push(name.map_err(|error| error.to_string())?);
+                }
+                names
+            };
+            let widths: Vec<f64> = serde_json::from_str(&field(13)).unwrap_or_default();
+            orgs.push(config::Organization {
+                key: leak_str(key.clone()),
+                name: leak_str(field(1)),
+                label: leak_str(field(2)),
+                short_name: leak_str(field(3)),
+                section: leak_str(field(4)),
+                badge_zone: leak_str(field(5)),
+                responsible: leak_str(field(6)),
+                dir_path: config::reports_home()
+                    .join(&key)
+                    .to_string_lossy()
+                    .into_owned(),
+                file_prefix: leak_str(field(7)),
+                title_sheet1: leak_str(field(8)),
+                title_sheet2: leak_str(field(9)),
+                sheet1_name: leak_str(field(10)),
+                sheet2_name: leak_str(field(11)),
+                footer_org: leak_str(field(12)),
+                warehouses: Box::leak(
+                    warehouses
+                        .into_iter()
+                        .map(leak_str)
+                        .collect::<Vec<_>>()
+                        .into_boxed_slice(),
+                ),
+                col_widths: Box::leak(widths.into_boxed_slice()),
+            });
+        }
+        Ok(orgs)
     }
 
     /// Seeded once, exactly like `MolodezhkaKnowledgeBase.init_kb_tables`.
@@ -1147,5 +1241,37 @@ mod tests {
             .is_none());
         let _ = std::fs::remove_dir_all(&app_dir);
         let _ = std::fs::remove_dir_all(&source_dir);
+    }
+
+    #[test]
+    fn organization_profile_reads_the_local_database() {
+        let app_dir = temp_dir("org-profile");
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
+        db.conn
+            .execute(
+                "UPDATE organizations SET name = ?1, label = ?2, file_prefix = ?3,
+                 col_widths = ?4 WHERE key = 'gorod'",
+                params!["ООО Тест", "🏢 Тест", "Тест", "[1.0,2.0]"],
+            )
+            .unwrap();
+        db.conn
+            .execute("DELETE FROM warehouses WHERE org_key = 'gorod'", [])
+            .unwrap();
+        db.conn
+            .execute(
+                "INSERT INTO warehouses (org_key, name, display_order)
+                 VALUES ('gorod','Склад А',0),('gorod','Склад Б',1)",
+                [],
+            )
+            .unwrap();
+        let orgs = db.organization_profile().expect("profile");
+        let gorod = orgs.iter().find(|org| org.key == "gorod").expect("gorod");
+        assert_eq!(gorod.name, "ООО Тест");
+        assert_eq!(gorod.label, "🏢 Тест");
+        assert_eq!(gorod.file_prefix, "Тест");
+        assert_eq!(gorod.warehouses.to_vec(), vec!["Склад А", "Склад Б"]);
+        assert_eq!(gorod.col_widths.to_vec(), vec![1.0, 2.0]);
+        assert!(gorod.dir_path.ends_with("gorod"));
+        let _ = std::fs::remove_dir_all(&app_dir);
     }
 }

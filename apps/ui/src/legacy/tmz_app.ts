@@ -11,6 +11,7 @@ export function tmzEscapeHtml(value: unknown) {
 
 interface OrgConfig {
   name: string
+  label: string
   short_name: string
   badge_zone: string
   responsible: string
@@ -541,6 +542,10 @@ export class TMZApp {
 
     this.orgPillGorod?.classList.toggle('active', orgKey === 'gorod')
     this.orgPillDom?.classList.toggle('active', orgKey === 'dom')
+    const gorod = this.config?.organizations.gorod
+    const dom = this.config?.organizations.dom
+    if (this.orgPillGorod && gorod) this.orgPillGorod.textContent = gorod.label
+    if (this.orgPillDom && dom) this.orgPillDom.textContent = dom.label
 
     const org = this.config ? this.config.organizations[orgKey] : null
     if (org) {
