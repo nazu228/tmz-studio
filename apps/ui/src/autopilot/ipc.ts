@@ -211,3 +211,91 @@ export async function pickReportFile(): Promise<string | null> {
   })
   return typeof picked === 'string' ? picked : null
 }
+
+// -- knowledge base --------------------------------------------------------
+
+export interface CatalogRow {
+  name: string
+  code: string
+  unit: string
+  account: string
+}
+
+export interface KbCatalog {
+  count: number
+  rows: CatalogRow[]
+}
+
+export interface KbArticleMapping {
+  raw_section: string
+  article_1c: string
+  purpose_1c: string | null
+}
+
+export interface KbArticles {
+  articles: string[]
+  mappings: KbArticleMapping[]
+}
+
+export interface KbHouseGroupRule {
+  warehouse: string
+  house_name: string
+  group_1c: string
+}
+
+export interface KbHouseGroups {
+  groups: string[]
+  rules: KbHouseGroupRule[]
+}
+
+export interface MaterialRule {
+  raw_name: string
+  warehouse: string
+  nomenclature_1c: string
+  unit: string
+  account_1c: string
+  user_confirmed: boolean
+  confidence: number
+}
+
+export async function kbCatalog(query: string, limit = 60): Promise<KbCatalog> {
+  return invoke<KbCatalog>('autopilot_kb_catalog', { query, limit })
+}
+
+export async function kbArticles(): Promise<KbArticles> {
+  return invoke<KbArticles>('autopilot_kb_articles')
+}
+
+export async function kbHouseGroups(): Promise<KbHouseGroups> {
+  return invoke<KbHouseGroups>('autopilot_kb_house_groups')
+}
+
+export async function kbImportHouseGroups(items: string[]): Promise<{ added: number; groups: string[] }> {
+  return invoke<{ added: number; groups: string[] }>('autopilot_kb_import_house_groups', { items })
+}
+
+export async function kbSetHouseGroup(warehouse: string, houseName: string, group: string): Promise<void> {
+  await invoke('autopilot_kb_set_house_group', { warehouse, houseName, group })
+}
+
+export async function kbMaterials(): Promise<MaterialRule[]> {
+  return invoke<MaterialRule[]>('autopilot_kb_materials')
+}
+
+export async function kbTeach(
+  rawName: string,
+  nomenclature: string,
+  warehouse: string,
+  unit?: string,
+  account?: string,
+): Promise<void> {
+  await invoke('autopilot_kb_teach', { rawName, nomenclature, warehouse, unit, account })
+}
+
+export async function kbUndoTeach(rawName: string, warehouse: string): Promise<void> {
+  await invoke('autopilot_kb_undo_teach', { rawName, warehouse })
+}
+
+export async function kbImportCatalog(text: string): Promise<{ added: number; total: number }> {
+  return invoke<{ added: number; total: number }>('autopilot_kb_import_catalog', { text })
+}

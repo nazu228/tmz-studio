@@ -42,6 +42,34 @@ pub struct MaterialMapping {
     pub confidence: f64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogRow {
+    pub name: String,
+    pub code: String,
+    pub unit: String,
+    pub account: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HouseGroupRule {
+    pub warehouse_key: String,
+    pub house_key: String,
+    pub warehouse: String,
+    pub house_name: String,
+    pub group_1c: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaterialRule {
+    pub raw_name: String,
+    pub warehouse: String,
+    pub nomenclature: String,
+    pub unit: String,
+    pub account: String,
+    pub user_confirmed: bool,
+    pub confidence: f64,
+}
+
 pub struct Db {
     conn: Connection,
 }
@@ -1094,6 +1122,225 @@ impl Db {
             .map_err(|error| error.to_string())?;
         Ok(added)
     }
+
+    pub fn catalog_count(&self) -> Result<i64, String> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM kb_1c_catalog", [], |row| row.get(0))
+            .map_err(|error| error.to_string())
+    }
+
+    /// Catalog search for the knowledge-base section. Empty query returns the
+    /// full list (bounded by `limit`).
+    pub fn search_catalog(&self, query: &str, limit: usize) -> Result<Vec<CatalogRow>, String> {
+        let pattern = format!("%{}%", query.trim());
+        let limit = limit.clamp(1, 200) as i64;
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT name, COALESCE(code_1c, ''), COALESCE(unit, ''), COALESCE(account, '')
+                 FROM kb_1c_catalog
+                 WHERE name LIKE ?1
+                 ORDER BY name
+                 LIMIT ?2",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![pattern, limit], |row| {
+                Ok(CatalogRow {
+                    name: row.get(0)?,
+                    code: row.get(1)?,
+                    unit: row.get(2)?,
+                    account: row.get(3)?,
+                })
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn house_group_catalog_names(&self) -> Result<Vec<String>, String> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT name FROM kb_house_group_catalog ORDER BY name")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+
+    /// Legacy `import_house_group_names`: add datalist suggestions, return
+    /// how many new names were added.
+    pub fn add_house_group_names(&self, names: &[String]) -> Result<usize, String> {
+        let now = chrono::Local::now()
+            .format("%Y-%m-%dT%H:%M:%S%.6f")
+            .to_string();
+        let mut added = 0usize;
+        for name in names {
+            let name = name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            let key = collapse_key(name);
+            let changed = self
+                .conn
+                .execute(
+                    "INSERT OR IGNORE INTO kb_house_group_catalog (name_key, name, updated_at)
+                     VALUES (?1, ?2, ?3)",
+                    params![key, name, now],
+                )
+                .map_err(|error| error.to_string())?;
+            added += changed;
+        }
+        Ok(added)
+    }
+
+    pub fn house_group_rule_rows(&self) -> Result<Vec<HouseGroupRule>, String> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT warehouse_key, house_key, warehouse, house_name, group_1c
+                 FROM kb_house_group_rules
+                 ORDER BY house_name",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(HouseGroupRule {
+                    warehouse_key: row.get(0)?,
+                    house_key: row.get(1)?,
+                    warehouse: row.get(2)?,
+                    house_name: row.get(3)?,
+                    group_1c: row.get(4)?,
+                })
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+
+    /// Save a house → nomenclature group rule. The parser looks it up by
+    /// `(normalized warehouse, normalized house name)`, so the keys must use
+    /// the same normalization as `molodezhka::normalized_key`.
+    pub fn set_house_group_rule(
+        &self,
+        warehouse: &str,
+        house_name: &str,
+        group_1c: &str,
+    ) -> Result<(), String> {
+        let warehouse = warehouse.trim();
+        let house_name = house_name.trim();
+        let group = group_1c.trim();
+        if warehouse.is_empty() || house_name.is_empty() {
+            return Err("Не указан склад или дом для правила группы.".into());
+        }
+        if group.is_empty() || group.chars().count() > 500 {
+            return Err("Укажите точное название группы одной строкой, до 500 символов.".into());
+        }
+        if group.chars().any(|ch| ch.is_control()) {
+            return Err("Название группы не должно содержать управляющих символов.".into());
+        }
+        let now = chrono::Local::now()
+            .format("%Y-%m-%dT%H:%M:%S%.6f")
+            .to_string();
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO kb_house_group_rules
+                 (warehouse_key, house_key, warehouse, house_name, group_1c, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    collapse_key(warehouse),
+                    collapse_key(house_name),
+                    warehouse,
+                    house_name,
+                    group,
+                    now
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn material_rules(&self) -> Result<Vec<MaterialRule>, String> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT raw_name, warehouse, nomenclature_1c, unit, account_1c,
+                        user_confirmed, confidence
+                 FROM kb_nomenclature_mapping
+                 ORDER BY raw_name, warehouse",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(MaterialRule {
+                    raw_name: row.get(0)?,
+                    warehouse: row.get(1)?,
+                    nomenclature: row.get(2)?,
+                    unit: row.get(3)?,
+                    account: row.get(4)?,
+                    user_confirmed: row.get::<_, i64>(5)? != 0,
+                    confidence: row.get(6)?,
+                })
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+
+    /// User-confirmed material mapping (`teach`). The parser consults it
+    /// before fuzzy matching on the next parse.
+    pub fn set_material_mapping(
+        &self,
+        raw_name: &str,
+        warehouse: &str,
+        nomenclature: &str,
+        unit: &str,
+        account: &str,
+    ) -> Result<(), String> {
+        let raw_name = raw_name.trim();
+        let warehouse = warehouse.trim();
+        let nomenclature = nomenclature.trim();
+        if raw_name.is_empty() || nomenclature.is_empty() {
+            return Err("Укажите исходное и точное наименование материала.".into());
+        }
+        let now = chrono::Local::now()
+            .format("%Y-%m-%dT%H:%M:%S%.6f")
+            .to_string();
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO kb_nomenclature_mapping
+                 (raw_name, warehouse, nomenclature_1c, unit, account_1c,
+                  user_confirmed, confidence, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 1, 1.0, ?6)",
+                params![
+                    raw_name,
+                    warehouse,
+                    nomenclature,
+                    unit.trim(),
+                    account.trim(),
+                    now
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_material_mapping(&self, raw_name: &str, warehouse: &str) -> Result<usize, String> {
+        self.conn
+            .execute(
+                "DELETE FROM kb_nomenclature_mapping WHERE raw_name = ?1 AND warehouse = ?2",
+                params![raw_name.trim(), warehouse.trim()],
+            )
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Same normalization as `molodezhka::normalized_key`: the house-group rule
+/// key must match the parser's lookup exactly.
+fn collapse_key(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
 #[cfg(test)]
@@ -1562,6 +1809,75 @@ mod tests {
             backups.iter().any(|name| name.starts_with("database-v1-to-v2-")),
             "{backups:?}"
         );
+        let _ = std::fs::remove_dir_all(&app_dir);
+    }
+
+    #[test]
+    fn knowledge_base_management_roundtrip() {
+        let app_dir = temp_dir("kb-manage");
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
+
+        let added = db
+            .kb_import_catalog(&["Тестовый материал".into(), "Тестовый материал".into()])
+            .expect("import");
+        assert_eq!(added, 1);
+        let rows = db.search_catalog("Тестовый", 10).expect("search");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Тестовый материал");
+        assert!(db.catalog_count().expect("count") >= 1);
+
+        assert_eq!(
+            db.add_house_group_names(&[
+                "Группа А".into(),
+                "Группа А".into(),
+                "Группа Б".into()
+            ])
+            .expect("names"),
+            2
+        );
+        let names = db.house_group_catalog_names().expect("catalog names");
+        assert!(names.contains(&"Группа А".to_string()));
+
+        db.set_house_group_rule(
+            "  Молодежка  ",
+            "ул. Дубравная,  д.13",
+            "МКД Дубравная 13, Жильцы",
+        )
+        .expect("rule");
+        let rules = db.house_group_rule_rows().expect("rules");
+        let rule = rules
+            .iter()
+            .find(|rule| rule.group_1c == "МКД Дубравная 13, Жильцы")
+            .expect("rule row");
+        assert_eq!(rule.warehouse_key, "молодежка");
+        assert_eq!(rule.house_key, "ул. дубравная, д.13");
+        assert!(db
+            .set_house_group_rule("Молодежка", "дом", " ")
+            .is_err());
+
+        db.set_material_mapping("Леска", "Молодежка", "Леска 2,0мм", "шт", "10.01")
+            .expect("teach");
+        let mapping = db
+            .kb_material_mapping("Леска", "Молодежка")
+            .expect("mapping")
+            .expect("some");
+        assert_eq!(mapping.nomenclature, "Леска 2,0мм");
+        assert!(mapping.user_confirmed);
+        assert!(db
+            .material_rules()
+            .expect("material rules")
+            .iter()
+            .any(|rule| rule.raw_name == "Леска"));
+        assert_eq!(
+            db.delete_material_mapping("Леска", "Молодежка")
+                .expect("undo"),
+            1
+        );
+        assert!(db
+            .kb_material_mapping("Леска", "Молодежка")
+            .expect("mapping")
+            .is_none());
+
         let _ = std::fs::remove_dir_all(&app_dir);
     }
 }

@@ -10,6 +10,15 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   autopilotAvailable,
   cancelAutopilot,
+  kbArticles,
+  kbCatalog,
+  kbHouseGroups,
+  kbImportCatalog,
+  kbImportHouseGroups,
+  kbMaterials,
+  kbSetHouseGroup,
+  kbTeach,
+  kbUndoTeach,
   nextAutopilotStep,
   pauseAutopilot,
   resumeAutopilot,
@@ -19,6 +28,11 @@ import {
   type AutopilotProgress,
   type AutopilotQueue,
   type AutopilotTarget,
+  type AutopilotVerifyCheck,
+  type KbArticles,
+  type KbCatalog,
+  type KbHouseGroups,
+  type MaterialRule,
   listTargets,
   loadProgress,
   listReports,
@@ -74,6 +88,8 @@ function Shell({ embedded, children }: { embedded: boolean; children: ReactNode 
 
 interface ReportItem {
   name: string
+  raw_name: string
+  matched_1c: string
   qty: string
   unit: string
 }
@@ -83,8 +99,11 @@ function reportItems(report: unknown): ReportItem[] {
   if (!Array.isArray(items)) return []
   return items.map((item) => {
     const value = item as Record<string, unknown>
+    const matched = String(value.matched_1c ?? value.raw_name ?? '')
     return {
-      name: String(value.matched_1c ?? value.raw_name ?? ''),
+      name: matched,
+      raw_name: String(value.raw_name ?? matched),
+      matched_1c: matched,
       qty: String(value.qty ?? ''),
       unit: String(value.unit ?? ''),
     }
@@ -132,6 +151,18 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   const [stepMode, setStepModeState] = useState(false)
   const [notice, setNotice] = useState('')
   const stopAll = useRef(false)
+  const [kbOpen, setKbOpen] = useState(false)
+  const [kbTab, setKbTab] = useState<'houses' | 'catalog' | 'articles' | 'materials'>('houses')
+  const [kbCatalogData, setKbCatalogData] = useState<KbCatalog | null>(null)
+  const [kbCatalogQuery, setKbCatalogQuery] = useState('')
+  const [kbArticlesData, setKbArticlesData] = useState<KbArticles | null>(null)
+  const [kbHousesData, setKbHousesData] = useState<KbHouseGroups | null>(null)
+  const [kbMaterialRules, setKbMaterialRules] = useState<MaterialRule[]>([])
+  const [kbNotice, setKbNotice] = useState('')
+  const [kbBusy, setKbBusy] = useState(false)
+  const [groupDraft, setGroupDraft] = useState<Record<string, string>>({})
+  const [houseImportText, setHouseImportText] = useState('')
+  const [catalogImportText, setCatalogImportText] = useState('')
 
   useEffect(() => {
     localStorage.setItem(PROFILE_KEY, JSON.stringify(profile))
@@ -191,6 +222,140 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   useEffect(() => {
     refreshReports()
   }, [refreshReports])
+
+  const loadKbHouses = useCallback(() => {
+    kbHouseGroups().then(setKbHousesData).catch((error) => setKbNotice(String(error)))
+  }, [])
+
+  const loadKbArticles = useCallback(() => {
+    kbArticles().then(setKbArticlesData).catch((error) => setKbNotice(String(error)))
+  }, [])
+
+  const loadKbMaterials = useCallback(() => {
+    kbMaterials().then(setKbMaterialRules).catch((error) => setKbNotice(String(error)))
+  }, [])
+
+  const loadKbCatalog = useCallback((query: string) => {
+    kbCatalog(query).then(setKbCatalogData).catch((error) => setKbNotice(String(error)))
+  }, [])
+
+  useEffect(() => {
+    if (!kbOpen || !autopilotAvailable()) return
+    loadKbHouses()
+    loadKbArticles()
+    loadKbMaterials()
+    loadKbCatalog(kbCatalogQuery)
+    // The tab data is loaded on first open; explicit buttons refresh it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kbOpen])
+
+  const saveHouseGroup = async (doc: AutopilotDocument, value: string) => {
+    const group = value.trim()
+    if (!group) {
+      setKbNotice('Укажи точное название группы.')
+      return
+    }
+    setKbBusy(true)
+    try {
+      await kbSetHouseGroup(doc.warehouse, doc.house, group)
+      setQueue((current) => current && ({
+        ...current,
+        documents: current.documents.map((item) =>
+          item.house === doc.house && item.warehouse === doc.warehouse
+            ? {
+                ...item,
+                group,
+                report: {
+                  ...(item.report as Record<string, unknown>),
+                  nomenclature_group_1c: group,
+                },
+              }
+            : item,
+        ),
+      }))
+      setGroupDraft((current) => ({ ...current, [doc.doc_key]: group }))
+      setKbNotice(`Группа сохранена: ${doc.house} → ${group}`)
+      loadKbHouses()
+    } catch (error) {
+      setKbNotice(String(error))
+    } finally {
+      setKbBusy(false)
+    }
+  }
+
+  const importHouseGroups = async () => {
+    const items = houseImportText.split('\n').map((line) => line.trim()).filter(Boolean)
+    if (items.length === 0) {
+      setKbNotice('Вставь хотя бы одно название группы.')
+      return
+    }
+    setKbBusy(true)
+    try {
+      const result = await kbImportHouseGroups(items)
+      setHouseImportText('')
+      setKbHousesData((current) => ({ groups: result.groups, rules: current?.rules ?? [] }))
+      setKbNotice(`Добавлено названий: ${result.added}. Всего в списке: ${result.groups.length}.`)
+    } catch (error) {
+      setKbNotice(String(error))
+    } finally {
+      setKbBusy(false)
+    }
+  }
+
+  const importCatalog = async () => {
+    if (!catalogImportText.trim()) {
+      setKbNotice('Вставь наименования, по одному в строке.')
+      return
+    }
+    setKbBusy(true)
+    try {
+      const result = await kbImportCatalog(catalogImportText)
+      setCatalogImportText('')
+      loadKbCatalog(kbCatalogQuery)
+      setKbNotice(`Добавлено: ${result.added}. Всего в справочнике: ${result.total}.`)
+    } catch (error) {
+      setKbNotice(String(error))
+    } finally {
+      setKbBusy(false)
+    }
+  }
+
+  const forgetRule = async (rule: MaterialRule) => {
+    setKbBusy(true)
+    try {
+      await kbUndoTeach(rule.raw_name, rule.warehouse)
+      setKbNotice(`Сопоставление удалено: ${rule.raw_name}`)
+      loadKbMaterials()
+    } catch (error) {
+      setKbNotice(String(error))
+    } finally {
+      setKbBusy(false)
+    }
+  }
+
+  const teachCheck = async (doc: AutopilotDocument, check: AutopilotVerifyCheck) => {
+    const match = /^row\.(\d+)\.name$/.exec(check.field ?? '')
+    if (!match) {
+      setKbNotice('Запомнить можно только расхождение строки материала.')
+      return
+    }
+    const item = reportItems(doc.report)[Number(match[1])]
+    if (!item) {
+      setKbNotice('Строка не найдена в отчёте.')
+      return
+    }
+    const actual = String(check.actual ?? item.matched_1c)
+    setKbBusy(true)
+    try {
+      await kbTeach(item.raw_name, actual, doc.warehouse, item.unit, '10.01')
+      setKbNotice(`Запомнено: ${item.raw_name} → ${actual}. Применится при следующем разборе.`)
+      loadKbMaterials()
+    } catch (error) {
+      setKbNotice(String(error))
+    } finally {
+      setKbBusy(false)
+    }
+  }
 
   const pickFile = useCallback(async () => {
     setParsing(true)
@@ -530,6 +695,19 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                               {check.status !== 'ok' && check.expected !== undefined && (
                                 <> — ждали {String(check.expected)}, в 1С {String(check.actual)}</>
                               )}
+                              {check.status !== 'ok'
+                                && check.field?.startsWith('row.')
+                                && check.field?.endsWith('.name') && (
+                                  <button
+                                    type="button"
+                                    className="ap-btn ap-btn-mini"
+                                    disabled={kbBusy || running !== null}
+                                    onClick={() => void teachCheck(doc, check)}
+                                    title="Запомнить сопоставление для следующих отчётов"
+                                  >
+                                    Запомнить
+                                  </button>
+                                )}
                             </li>
                           ))}
                         </ul>
@@ -580,6 +758,158 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
             Готово — черновок заполнен и сверен. Закрой его в 1С <b>без сохранения</b>.
           </p>
         )}
+
+        <div className="ap-kb">
+          <button type="button" className="ap-kb-toggle" onClick={() => setKbOpen((current) => !current)}>
+            {kbOpen ? '▾' : '▸'} База знаний 1С
+          </button>
+          {kbOpen && (
+            <div className="ap-kb-body">
+              <div className="ap-kb-tabs">
+                {(['houses', 'catalog', 'articles', 'materials'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    className={`ap-kb-tab ${kbTab === tab ? 'active' : ''}`}
+                    onClick={() => setKbTab(tab)}
+                  >
+                    {tab === 'houses' ? 'Дома и группы' : tab === 'catalog' ? 'Справочник' : tab === 'articles' ? 'Статьи' : 'Материалы'}
+                  </button>
+                ))}
+              </div>
+              {kbNotice && <p className="ap-kb-hint">{kbNotice}</p>}
+              {kbTab === 'houses' && (
+                <>
+                  <p className="ap-kb-hint">
+                    Группа номенклатуры для дома. Сохраняется в базе и применяется при следующем разборе отчёта.
+                  </p>
+                  <datalist id="ap-house-groups">
+                    {kbHousesData?.groups.map((group) => <option key={group} value={group} />)}
+                  </datalist>
+                  {queue?.documents.map((doc) => (
+                    <div className="ap-kb-row" key={doc.doc_key}>
+                      <span className="ap-kb-house" title={doc.warehouse}>{doc.house}</span>
+                      <input
+                        className="ap-kb-input"
+                        list="ap-house-groups"
+                        value={groupDraft[doc.doc_key] ?? doc.group}
+                        onChange={(event) => setGroupDraft((current) => ({ ...current, [doc.doc_key]: event.target.value }))}
+                      />
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-mini"
+                        disabled={kbBusy || running !== null}
+                        onClick={() => void saveHouseGroup(doc, groupDraft[doc.doc_key] ?? doc.group)}
+                      >
+                        Сохранить
+                      </button>
+                    </div>
+                  ))}
+                  {(!queue || queue.documents.length === 0) && <p className="ap-kb-hint">Открой отчёт — дома появятся здесь.</p>}
+                  <textarea
+                    className="ap-kb-textarea"
+                    placeholder="Новые названия групп, по одному в строке"
+                    value={houseImportText}
+                    onChange={(event) => setHouseImportText(event.target.value)}
+                  />
+                  <button type="button" className="ap-btn ap-btn-mini" disabled={kbBusy} onClick={() => void importHouseGroups()}>
+                    Добавить названия
+                  </button>
+                  {kbHousesData && kbHousesData.rules.length > 0 && (
+                    <details className="ap-kb-rules">
+                      <summary>Сохранённые правила ({kbHousesData.rules.length})</summary>
+                      <ul>
+                        {kbHousesData.rules.map((rule) => (
+                          <li key={`${rule.warehouse}|${rule.house_name}`}>
+                            {rule.house_name} → {rule.group_1c}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </>
+              )}
+              {kbTab === 'catalog' && (
+                <>
+                  <div className="ap-kb-row">
+                    <input
+                      className="ap-kb-input"
+                      placeholder="Поиск по названию"
+                      value={kbCatalogQuery}
+                      onChange={(event) => setKbCatalogQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') loadKbCatalog(kbCatalogQuery)
+                      }}
+                    />
+                    <button type="button" className="ap-btn ap-btn-mini" onClick={() => loadKbCatalog(kbCatalogQuery)}>
+                      Найти
+                    </button>
+                    <span className="ap-kb-hint">{kbCatalogData ? `всего ${kbCatalogData.count}` : ''}</span>
+                  </div>
+                  {kbCatalogData && kbCatalogData.rows.length > 0 && (
+                    <table className="ap-kb-table">
+                      <thead>
+                        <tr><th>Наименование</th><th>Код</th><th>Ед.</th><th>Счёт</th></tr>
+                      </thead>
+                      <tbody>
+                        {kbCatalogData.rows.map((row, index) => (
+                          <tr key={`${row.name}-${index}`}>
+                            <td>{row.name}</td>
+                            <td>{row.code}</td>
+                            <td>{row.unit}</td>
+                            <td>{row.account}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  <textarea
+                    className="ap-kb-textarea"
+                    placeholder="Добавить номенклатуру в справочник, по одной в строке"
+                    value={catalogImportText}
+                    onChange={(event) => setCatalogImportText(event.target.value)}
+                  />
+                  <button type="button" className="ap-btn ap-btn-mini" disabled={kbBusy} onClick={() => void importCatalog()}>
+                    Импортировать
+                  </button>
+                </>
+              )}
+              {kbTab === 'articles' && (
+                <>
+                  <p className="ap-kb-hint">Разделы отчёта → статьи затрат 1С.</p>
+                  {kbArticlesData?.mappings.map((mapping) => (
+                    <div className="ap-kb-row" key={mapping.raw_section}>
+                      <span className="ap-kb-house">{mapping.raw_section}</span>
+                      <span className="ap-kb-hint">
+                        → {mapping.article_1c}{mapping.purpose_1c ? ` · ${mapping.purpose_1c}` : ''}
+                      </span>
+                    </div>
+                  ))}
+                  {!kbArticlesData?.mappings.length && <p className="ap-kb-hint">Нет данных.</p>}
+                </>
+              )}
+              {kbTab === 'materials' && (
+                <>
+                  <p className="ap-kb-hint">
+                    Запомненные сопоставления материалов. Применяются при следующем разборе отчёта.
+                  </p>
+                  {kbMaterialRules.map((rule) => (
+                    <div className="ap-kb-row" key={`${rule.raw_name}|${rule.warehouse}`}>
+                      <span className="ap-kb-house">{rule.raw_name} → {rule.nomenclature_1c}</span>
+                      <span className="ap-kb-hint">{rule.warehouse} · {rule.unit} · {rule.account_1c}</span>
+                      <button type="button" className="ap-btn ap-btn-mini" disabled={kbBusy} onClick={() => void forgetRule(rule)}>
+                        Забыть
+                      </button>
+                    </div>
+                  ))}
+                  {kbMaterialRules.length === 0 && (
+                    <p className="ap-kb-hint">Пока пусто. После прогона нажми «Запомнить» у строки с расхождением.</p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
     </Shell>
   )
 }

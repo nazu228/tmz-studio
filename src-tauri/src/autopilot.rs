@@ -6,6 +6,7 @@
 //! (window title, department, warehouse) is per-deployment data the user
 //! owns; nothing here widens the engine's guards.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -347,6 +348,193 @@ pub async fn autopilot_set_manual(
             "doc_key": doc_key,
             "marked": marked,
         }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Knowledge base: catalog search (legacy `GET /autopilot/catalog`).
+#[tauri::command]
+pub async fn autopilot_kb_catalog(query: String, limit: usize) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_dir = config::app_data_dir()?;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        let count = database.catalog_count()?;
+        let rows = database.search_catalog(&query, limit)?;
+        Ok(json!({
+            "count": count,
+            "rows": rows.iter().map(|row| json!({
+                "name": &row.name,
+                "code": &row.code,
+                "unit": &row.unit,
+                "account": &row.account,
+            })).collect::<Vec<Value>>(),
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Knowledge base: article/purpose mappings (legacy `GET /autopilot/articles`).
+#[tauri::command]
+pub async fn autopilot_kb_articles() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let app_dir = config::app_data_dir()?;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        let articles = database.kb_known_articles()?;
+        let purposes = database.kb_known_purposes()?;
+        let mut unique: BTreeSet<String> = BTreeSet::new();
+        let mappings = articles
+            .iter()
+            .map(|(raw, article)| {
+                unique.insert(article.clone());
+                json!({
+                    "raw_section": raw,
+                    "article_1c": article,
+                    "purpose_1c": purposes.get(raw),
+                })
+            })
+            .collect::<Vec<Value>>();
+        Ok(json!({
+            "articles": unique.into_iter().collect::<Vec<String>>(),
+            "mappings": mappings,
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Knowledge base: house-group datalist and saved rules.
+#[tauri::command]
+pub async fn autopilot_kb_house_groups() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let app_dir = config::app_data_dir()?;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        let groups = database.house_group_catalog_names()?;
+        let rules = database.house_group_rule_rows()?;
+        Ok(json!({
+            "groups": groups,
+            "rules": rules.iter().map(|rule| json!({
+                "warehouse": &rule.warehouse,
+                "house_name": &rule.house_name,
+                "group_1c": &rule.group_1c,
+            })).collect::<Vec<Value>>(),
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Legacy `POST /autopilot/house-groups/import`: add datalist suggestions.
+#[tauri::command]
+pub async fn autopilot_kb_import_house_groups(items: Vec<String>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_dir = config::app_data_dir()?;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        let added = database.add_house_group_names(&items)?;
+        let groups = database.house_group_catalog_names()?;
+        Ok(json!({ "added": added, "groups": groups }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Legacy `POST /autopilot/house-group`: persist the house → group rule.
+#[tauri::command]
+pub async fn autopilot_kb_set_house_group(
+    warehouse: String,
+    house_name: String,
+    group: String,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_dir = config::app_data_dir()?;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        database.set_house_group_rule(&warehouse, &house_name, &group)?;
+        Ok(json!({ "success": true }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Knowledge base: learned material mappings.
+#[tauri::command]
+pub async fn autopilot_kb_materials() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let app_dir = config::app_data_dir()?;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        let rules = database.material_rules()?;
+        Ok(json!(rules.iter().map(|rule| json!({
+            "raw_name": &rule.raw_name,
+            "warehouse": &rule.warehouse,
+            "nomenclature_1c": &rule.nomenclature,
+            "unit": &rule.unit,
+            "account_1c": &rule.account,
+            "user_confirmed": rule.user_confirmed,
+            "confidence": rule.confidence,
+        })).collect::<Vec<Value>>()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Legacy `POST /autopilot/teach`: remember a material mapping.
+#[tauri::command]
+pub async fn autopilot_kb_teach(
+    raw_name: String,
+    nomenclature: String,
+    warehouse: String,
+    unit: Option<String>,
+    account: Option<String>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_dir = config::app_data_dir()?;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        database.set_material_mapping(
+            &raw_name,
+            &warehouse,
+            &nomenclature,
+            unit.as_deref().unwrap_or("шт"),
+            account.as_deref().unwrap_or("10.01"),
+        )?;
+        Ok(json!({
+            "success": true,
+            "raw_name": raw_name,
+            "warehouse": warehouse,
+            "matched_1c": nomenclature,
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Legacy `POST /autopilot/undo-teach`.
+#[tauri::command]
+pub async fn autopilot_kb_undo_teach(raw_name: String, warehouse: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_dir = config::app_data_dir()?;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        let deleted = database.delete_material_mapping(&raw_name, &warehouse)?;
+        Ok(json!({ "success": true, "deleted": deleted }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Legacy `POST /autopilot/import-catalog`: add catalog names line-by-line.
+#[tauri::command]
+pub async fn autopilot_kb_import_catalog(text: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_dir = config::app_data_dir()?;
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        let names: Vec<String> = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect();
+        let added = database.kb_import_catalog(&names)?;
+        let total = database.catalog_count()?;
+        Ok(json!({ "added": added, "total": total }))
     })
     .await
     .map_err(|error| error.to_string())?

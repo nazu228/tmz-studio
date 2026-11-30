@@ -61,15 +61,15 @@ operator functions missing; **Missing** — not ported yet.
 
 | Function | Legacy reference | Status | Notes |
 |---|---|---|---|
-| Catalog snapshot | `GET /autopilot/catalog` | Missing | |
-| Known articles / purposes | `GET /autopilot/articles` | Missing | |
-| House-group catalog | `GET /autopilot/house-groups` | Missing | |
-| Teach material mapping | `POST /autopilot/teach` | Missing | |
-| Undo teach | `POST /autopilot/undo-teach` | Missing | |
-| Import 1C catalog | `POST /autopilot/import-catalog` | Missing | |
-| Edit house group for a document | `POST /autopilot/house-group` | Missing | |
-| Import house groups | `POST /autopilot/house-groups/import` | Missing | |
-| Edit queue fields (group/article/purpose) | `save_edits` | Missing | |
+| Catalog snapshot | `GET /autopilot/catalog` | Done | searchable `kb_1c_catalog`, count |
+| Known articles / purposes | `GET /autopilot/articles` | Done | read-only mappings tab |
+| House-group catalog | `GET /autopilot/house-groups` | Done | datalist + saved rules |
+| Teach material mapping | `POST /autopilot/teach` | Done | mismatch row → «Запомнить» |
+| Undo teach | `POST /autopilot/undo-teach` | Done | «Забыть» in Materials tab |
+| Import 1C catalog | `POST /autopilot/import-catalog` | Done | line-by-line names |
+| Edit house group for a document | `POST /autopilot/house-group` | Done | per-document group editor, parser rule |
+| Import house groups | `POST /autopilot/house-groups/import` | Done | names textarea |
+| Edit queue fields (group/article/purpose) | `save_edits` | Partial | group editor done; article/purpose edit pending |
 
 ## 5. Console UI / UX
 
