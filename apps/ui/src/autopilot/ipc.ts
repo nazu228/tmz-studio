@@ -125,6 +125,32 @@ export async function cancelAutopilot(): Promise<void> {
   await invoke('autopilot_cancel')
 }
 
+export interface AutopilotControlState {
+  running: boolean
+  paused: boolean
+  step: boolean
+}
+
+export async function pauseAutopilot(): Promise<void> {
+  await invoke('autopilot_pause')
+}
+
+export async function resumeAutopilot(): Promise<void> {
+  await invoke('autopilot_resume')
+}
+
+export async function nextAutopilotStep(): Promise<void> {
+  await invoke('autopilot_next_step')
+}
+
+export async function setStepMode(enabled: boolean): Promise<void> {
+  await invoke('autopilot_set_step_mode', { enabled })
+}
+
+export async function getControlState(): Promise<AutopilotControlState> {
+  return invoke<AutopilotControlState>('autopilot_control_state')
+}
+
 export async function loadProgress(journal: string): Promise<AutopilotProgress | null> {
   return invoke<AutopilotProgress | null>('autopilot_progress', { journal })
 }

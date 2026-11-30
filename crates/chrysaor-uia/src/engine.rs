@@ -160,11 +160,22 @@ impl Default for Limits {
     }
 }
 
-/// Operator stop flag, shared between the desktop shell and one engine run.
-/// The engine checks it between rows: the row in flight is never interrupted
-/// mid-input, the document is left as-is for manual inspection, and the run
-/// reports NeedsHelp.
-pub type CancelFlag = std::sync::Arc<std::sync::atomic::AtomicBool>;
+/// Operator controls shared between the desktop shell and one engine run.
+/// The engine checks them between rows/stages: the row in flight is never
+/// interrupted mid-input, the document is left as-is for manual inspection.
+#[derive(Debug, Default)]
+pub struct RunControl {
+    /// Stop after the current row/stage.
+    pub cancel: std::sync::atomic::AtomicBool,
+    /// Block before the next row/stage until `paused` is cleared.
+    pub paused: std::sync::atomic::AtomicBool,
+    /// Step mode: block before every row until `advance` is set.
+    pub step: std::sync::atomic::AtomicBool,
+    /// One-shot "next step" pulse, consumed by the engine.
+    pub advance: std::sync::atomic::AtomicBool,
+}
+
+pub type ControlFlag = std::sync::Arc<RunControl>;
 
 #[derive(Clone, Debug)]
 pub struct RunOptions {
@@ -173,8 +184,8 @@ pub struct RunOptions {
     /// costs are complete the dialog is always filled; this flag only turns
     /// an incomplete set into a hard policy error.
     pub require_costs: bool,
-    /// Shared stop flag; `None` forbids operator cancellation (CLI runs).
-    pub cancel: Option<CancelFlag>,
+    /// Shared operator controls; `None` forbids pause/step/stop (CLI runs).
+    pub control: Option<ControlFlag>,
 }
 
 impl Default for RunOptions {
@@ -182,7 +193,7 @@ impl Default for RunOptions {
         Self {
             limits: Limits::default(),
             require_costs: false,
-            cancel: None,
+            control: None,
         }
     }
 }
@@ -226,15 +237,15 @@ fn log_timing(label: &str, started: Instant) {
     }
 }
 
-/// Operator stop requested from the desktop shell. The engine checks it
-/// between rows: the row in flight is never interrupted mid-input, the
-/// document is left as-is for manual inspection, and the run reports
-/// NeedsHelp. The shell clears the flag when the run ends.
-fn cancel_requested(cancel: &Option<CancelFlag>) -> bool {
-    cancel
-        .as_ref()
-        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
+/// Operator stop requested from the desktop shell. Checked before inputs
+/// only; a row in flight is never interrupted mid-input.
+fn stop_error(label: &str) -> EngineError {
+    EngineError::NeedsHelp(format!(
+        "Остановлено оператором {label}. Документ не сохранён; проверьте форму в 1С."
+    ))
 }
+
+const CONTROL_POLL: Duration = Duration::from_millis(100);
 
 pub struct Engine<S: Screen> {
     screen: S,
@@ -243,7 +254,7 @@ pub struct Engine<S: Screen> {
     progress: Progress,
     sink: Option<ProgressSink>,
     options: RunOptions,
-    cancel: Option<CancelFlag>,
+    control: Option<ControlFlag>,
     owned_form: Option<Vec<i32>>,
     written: Vec<String>,
     skipped: Vec<String>,
@@ -280,7 +291,7 @@ impl<S: Screen> Engine<S> {
         }
         progress.expected_digest = digest.clone();
         let owned_form = progress.form_id.clone();
-        let cancel = options.cancel.clone();
+        let control = options.control.clone();
         Ok(Self {
             screen,
             expected,
@@ -288,7 +299,7 @@ impl<S: Screen> Engine<S> {
             progress,
             sink,
             options,
-            cancel,
+            control,
             owned_form,
             written: Vec::new(),
             skipped: Vec::new(),
@@ -303,6 +314,51 @@ impl<S: Screen> Engine<S> {
         &self.digest
     }
 
+    fn ensure_not_cancelled(&self, label: &str) -> Result<(), EngineError> {
+        if self
+            .control
+            .as_ref()
+            .is_some_and(|control| control.cancel.load(std::sync::atomic::Ordering::SeqCst))
+        {
+            return Err(stop_error(label));
+        }
+        Ok(())
+    }
+
+    /// Pause/step gate. `step_break` is true only between material rows:
+    /// stage transitions always run to completion once started.
+    fn operator_checkpoint(&mut self, label: &str, step_break: bool) -> Result<(), EngineError> {
+        loop {
+            self.ensure_not_cancelled(label)?;
+            let paused = self
+                .control
+                .as_ref()
+                .is_some_and(|control| control.paused.load(std::sync::atomic::Ordering::SeqCst));
+            if !paused {
+                break;
+            }
+            std::thread::sleep(CONTROL_POLL);
+        }
+        if step_break
+            && self
+                .control
+                .as_ref()
+                .is_some_and(|control| control.step.load(std::sync::atomic::Ordering::SeqCst))
+        {
+            loop {
+                self.ensure_not_cancelled(label)?;
+                let advanced = self.control.as_ref().is_some_and(|control| {
+                    control.advance.swap(false, std::sync::atomic::Ordering::SeqCst)
+                });
+                if advanced {
+                    break;
+                }
+                std::thread::sleep(CONTROL_POLL);
+            }
+        }
+        Ok(())
+    }
+
     pub fn run(&mut self) -> Result<RunReport, EngineError> {
         let started = Instant::now();
         if self.options.require_costs && !self.expected.fields.costs_complete() {
@@ -312,19 +368,24 @@ impl<S: Screen> Engine<S> {
         }
 
         let step = Instant::now();
+        self.operator_checkpoint("перед подготовкой формы", false)?;
         let form = self.prepare()?;
         log_timing("prepare", step);
         let step = Instant::now();
+        self.operator_checkpoint("перед шапкой", false)?;
         self.fill_header(&form)?;
         log_timing("fill_header", step);
         let step = Instant::now();
+        self.operator_checkpoint("перед аналитикой", false)?;
         self.fill_costs()?;
         log_timing("fill_costs", step);
         let step = Instant::now();
+        self.operator_checkpoint("перед строками", false)?;
         self.fill_rows()?;
         log_timing("fill_rows", step);
 
         let step = Instant::now();
+        self.operator_checkpoint("перед сверкой", false)?;
         let form = self.capture()?;
         log_timing("capture", step);
         if self.owned_form.as_ref() != Some(&form.id) {
@@ -714,11 +775,7 @@ impl<S: Screen> Engine<S> {
     fn fill_rows(&mut self) -> Result<(), EngineError> {
         let items = self.expected.items.clone();
         for (index, item) in items.iter().enumerate() {
-            if cancel_requested(&self.cancel) {
-                return Err(EngineError::NeedsHelp(format!(
-                    "Остановлено оператором после строки {index}. Документ не сохранён; проверьте форму в 1С."
-                )));
-            }
+            self.operator_checkpoint(&format!("перед строкой {}", index + 1), true)?;
             let row_started = Instant::now();
             self.guard()?;
             let step = Instant::now();
@@ -1890,7 +1947,7 @@ mod tests {
             RunOptions {
                 limits: limits(),
                 require_costs: false,
-                cancel: None,
+                control: None,
             },
         )
     }
@@ -2025,13 +2082,14 @@ mod tests {
 
     #[test]
     fn operator_cancel_stops_between_rows_without_input() {
-        let cancel: CancelFlag = std::sync::Arc::new(
-            std::sync::atomic::AtomicBool::new(true),
-        );
+        let control: ControlFlag = std::sync::Arc::new(RunControl {
+            cancel: std::sync::atomic::AtomicBool::new(true),
+            ..RunControl::default()
+        });
         let options = RunOptions {
             limits: limits(),
             require_costs: false,
-            cancel: Some(std::sync::Arc::clone(&cancel)),
+            control: Some(std::sync::Arc::clone(&control)),
         };
         let (result, data, log) =
             run_with(configure(FakeData::healthy()), expected(), Progress::default(), options);
@@ -2043,8 +2101,9 @@ mod tests {
             error.contains("Остановлено оператором"),
             "unexpected message: {error}"
         );
-        // The stop lands between rows: no row was added and no row value
-        // was typed (header/costs may have completed before the check).
+        // The stop lands before any row input. Depending on where the
+        // operator pressed stop, prepare may or may not have run; the
+        // guarantee is that no row was added and no row value was typed.
         let events = events(&log);
         assert!(!events.iter().any(|event| event == "add_row"));
         assert!(
@@ -2052,8 +2111,9 @@ mod tests {
             "row value typed after cancel: {events:?}"
         );
         let data = data.borrow();
-        let form = data.form.as_ref().expect("form adopted before the stop");
-        assert!(form.rows.is_empty());
+        if let Some(form) = data.form.as_ref() {
+            assert!(form.rows.is_empty());
+        }
     }
 
     #[test]

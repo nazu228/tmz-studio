@@ -10,6 +10,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   autopilotAvailable,
   cancelAutopilot,
+  nextAutopilotStep,
+  pauseAutopilot,
+  resumeAutopilot,
+  setStepMode,
   type AutopilotDocument,
   type AutopilotOutcome,
   type AutopilotProgress,
@@ -73,6 +77,9 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   const [running, setRunning] = useState<RunningState | null>(null)
   const [progress, setProgress] = useState<AutopilotProgress | null>(null)
   const [results, setResults] = useState<Record<number, AutopilotOutcome>>({})
+  const [manualDone, setManualDone] = useState<Record<number, boolean>>({})
+  const [paused, setPaused] = useState(false)
+  const [stepMode, setStepModeState] = useState(false)
   const [notice, setNotice] = useState('')
   const stopAll = useRef(false)
 
@@ -128,12 +135,58 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
     }
   }, [profile.warehouse, profile.department])
 
+  const togglePause = useCallback(async () => {
+    try {
+      if (paused) {
+        await resumeAutopilot()
+        setPaused(false)
+      } else {
+        await pauseAutopilot()
+        setPaused(true)
+      }
+    } catch (error) {
+      setNotice(String(error))
+    }
+  }, [paused])
+
+  const toggleStepMode = useCallback(async () => {
+    const next = !stepMode
+    try {
+      await setStepMode(next)
+      setStepModeState(next)
+    } catch (error) {
+      setNotice(String(error))
+    }
+  }, [stepMode])
+
+  const nextStep = useCallback(async () => {
+    try {
+      await nextAutopilotStep()
+    } catch (error) {
+      setNotice(String(error))
+    }
+  }, [])
+
+  const stopRun = useCallback(async () => {
+    stopAll.current = true
+    try {
+      await cancelAutopilot()
+    } catch (error) {
+      setNotice(String(error))
+    }
+  }, [])
+
+  const markManual = useCallback((doc: AutopilotDocument) => {
+    setManualDone((current) => ({ ...current, [doc.doc_index]: true }))
+  }, [])
+
   const runDocument = useCallback(async (doc: AutopilotDocument): Promise<AutopilotOutcome | null> => {
     if (hwnd === null) {
       setNotice('Сначала выбери окно 1С.')
       return null
     }
     setNotice('')
+    setPaused(false)
     setRunning({ doc, rows: doc.items_count })
     void loadProgress(doc.journal)
       .then((existing) => setProgress(existing))
@@ -159,12 +212,12 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
     for (const doc of queue.documents) {
       if (stopAll.current) break
       const done = results[doc.doc_index]
-      if (!doc.ready || done?.success) continue
+      if (!doc.ready || done?.success || manualDone[doc.doc_index]) continue
       // eslint-disable-next-line no-await-in-loop
       const outcome = await runDocument(doc)
       if (!outcome?.success) break
     }
-  }, [queue, results, runDocument])
+  }, [queue, results, manualDone, runDocument])
 
   useEffect(() => {
     return () => { stopAll.current = true }
@@ -275,6 +328,14 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
               >
                 ▶ Заполнить все готовые
               </button>
+              <button
+                type="button"
+                className="ap-btn"
+                onClick={() => void toggleStepMode()}
+                disabled={running !== null}
+              >
+                По шагам: {stepMode ? 'вкл' : 'выкл'}
+              </button>
             </div>
 
             <div className="ap-queue">
@@ -293,6 +354,16 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                           {outcome.success ? 'заполнено ✓' : `ошибка (${outcome.code ?? '?'})`}
                         </span>
                       )}
+                      {manualDone[doc.doc_index] && <span className="ap-chip ok">учтено вручную</span>}
+                      <button
+                        type="button"
+                        className="ap-btn"
+                        onClick={() => markManual(doc)}
+                        disabled={running !== null || outcome?.success === true || manualDone[doc.doc_index] === true}
+                        title="Оператор закрыл документ вручную"
+                      >
+                        Учтено вручную
+                      </button>
                       <button
                         type="button"
                         className="ap-btn ap-btn-run"
@@ -343,8 +414,16 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
             <div className="ap-progress-line">
               <span>{running.doc.house || `Документ ${running.doc.doc_index}`}</span>
               <span className="font-mono">строка {rowsDone} / {running.rows}</span>
-              <button type="button" className="ap-btn" onClick={() => void cancelAutopilot()}>
-                ⏹ Остановить после строки
+              <button type="button" className="ap-btn" onClick={() => void togglePause()}>
+                {paused ? '▶ Продолжить' : '⏸ Пауза'}
+              </button>
+              {stepMode && (
+                <button type="button" className="ap-btn" onClick={() => void nextStep()}>
+                  ⏭ Следующий шаг
+                </button>
+              )}
+              <button type="button" className="ap-btn" onClick={() => void stopRun()}>
+                ⏹ Остановить
               </button>
             </div>
             <div className="progress-track">

@@ -1,0 +1,122 @@
+# Autopilot parity matrix
+
+Reference: the legacy PySide6 application (operator console + autopilot
+controller + Windows backend + `/api/autopilot/*`). Goal: every
+operator-visible function in the Tauri app.
+
+**Excluded by user decision (30.11.2026): document posting and saving.**
+The app never posts or saves a 1C document. The legacy approve/post/reconcile
+flow, posted-report links and posted history are therefore not ported.
+
+Status legend: **Done** — ported and tested; **Partial** — core exists, some
+operator functions missing; **Missing** — not ported yet.
+
+## 1. Runtime / queue
+
+| Function | Legacy reference | Status | Notes |
+|---|---|---|---|
+| List 1C targets | `Autopilot1CDriver.list_targets` | Done | `autopilot_targets` |
+| Bind target | `bind_target` / `POST /bind` | Partial | run takes `hwnd`; no explicit bind |
+| Parse report into queue | `MolodezhkaReportParser`, `/load` | Done | `autopilot_parse` |
+| Queue by house/article, ready/attention chips | `/queue` | Done | console queue |
+| Start single document | `start_queue(single_only=True)` | Done | per-doc button |
+| Start all ready documents | `start_queue(ready_only=True)` | Done | bulk button |
+| Start from an index | `start_queue(start_index=...)` | Missing | no queue-level session |
+| Step-by-step mode | `step_by_step` | Missing | no pause/step control |
+| Pause / resume | `Controller.pause/resume` | Missing | only stop exists |
+| Next step | `trigger_next_step`, Pause hotkey | Missing | |
+| Retry document | console retry button | Partial | manual re-run works |
+| Stop | `stop`, Esc hotkey | Partial | stop after row; no global Esc |
+| Manual completion («Учтено вручную») | `manual_completed` journal state (94 uses) | Missing | console cannot mark a document done manually |
+| Manual skip | `manual_skip_indices` | Missing | |
+| Source guard (report file digest / queue identity) | `verify_report_source`, `source_guard` | Partial | expected digest only; no source-file digest |
+| Single-session lease | `_SessionLease` | Done | Tauri single process |
+
+## 2. Journal / history / recovery
+
+| Function | Legacy reference | Status | Notes |
+|---|---|---|---|
+| Per-document intents + digest | `FileJournal` | Done | JSON journal, atomic writes |
+| Resume in the same draft | journal stages | Done | proven live (test B) |
+| Global job history | `Journal` SQLite (`jobs`, `events`, 137 jobs) | Missing | only per-document files |
+| Screen progress history | `screen_progress` events (10132) | Missing | Tauri events only, not persisted |
+| Recover queue (restore costs/headers, lost form, confirmed loss) | `recover_queue` | Missing | console has no recovery dialog |
+| Manual journal conflicts | `manual_journal_conflicts` | Missing | |
+| Queue identity / linked records | `queue_identity`, `linked_records` | Missing | posting links excluded |
+
+## 3. Report workspace
+
+| Function | Legacy reference | Status | Notes |
+|---|---|---|---|
+| Reports list | `GET /autopilot/reports` | Missing | file picker only |
+| Upload report | `POST /autopilot/upload` | Missing | picker reads a path |
+| Load report | `POST /autopilot/load` | Done | parse by path |
+| Reopen saved report | `POST /autopilot/reopen` | Missing | |
+| Save report copy | `save_path_as` | Missing | |
+| Report summary | `POST /autopilot/report-summary` | Missing | |
+| Report rows view | `POST /autopilot/report-view` | Missing | |
+| Manual marks | `manual_marks.py`, `/manual-marks` | Missing | |
+
+## 4. Knowledge base / management
+
+| Function | Legacy reference | Status | Notes |
+|---|---|---|---|
+| Catalog snapshot | `GET /autopilot/catalog` | Missing | |
+| Known articles / purposes | `GET /autopilot/articles` | Missing | |
+| House-group catalog | `GET /autopilot/house-groups` | Missing | |
+| Teach material mapping | `POST /autopilot/teach` | Missing | |
+| Undo teach | `POST /autopilot/undo-teach` | Missing | |
+| Import 1C catalog | `POST /autopilot/import-catalog` | Missing | |
+| Edit house group for a document | `POST /autopilot/house-group` | Missing | |
+| Import house groups | `POST /autopilot/house-groups/import` | Missing | |
+| Edit queue fields (group/article/purpose) | `save_edits` | Missing | |
+
+## 5. Console UI / UX
+
+| Function | Legacy reference | Status | Notes |
+|---|---|---|---|
+| Compact operator panel | `SaraConsole` | Done | tab + separate window |
+| Always-on-top separate window | `_apply_toolwindow_style` | Done | `autopilot-console` window |
+| Progress (rows / materials) | `_material_progress` | Done | from journal intents |
+| Verify checks table | `ChecksModel` | Partial | chips + text; no table model |
+| Per-document errors | state `error` | Done | |
+| «Почему?» / «Что дальше?» | `explain_blocker/next` | Missing | |
+| Quiet mode | `toggle_quiet` | Missing | |
+| Pause/resume buttons | `pause_button` | Missing | |
+| Retry / manual next / approve | console buttons | Partial | retry only |
+| Editable group/article/purpose | `edit_group/article/purpose` | Missing | |
+| House scene animation (MiniHouse/HouseScene) | `district_geometry` | Missing | |
+| Material icons / glow animation | `_draw_material_icon` | Missing | |
+| Checks table model | `ChecksModel` | Missing | |
+| Auto-hide when 1C not foreground | `ForegroundMonitor` | Missing | |
+| Drag bar / position persistence | `DragBar`, `sara.ini` | Missing | window position not saved |
+| Expand / collapse | `set_expanded` | Missing | |
+| Global hotkeys (Esc stop, Pause step) | `_hotkeys` | Missing | |
+| Operator state colors/phrases | `_phrase`, state colors | Partial | |
+
+## 6. Excluded (safety)
+
+| Function | Legacy reference | Reason |
+|---|---|---|
+| Approve/posting | `WindowsBackend.post`, `approve` | User decision: never post |
+| Posted reconciliation | `reconcile`, `/reconcile` | Posting excluded |
+| Link/unlink posted reports | `link_posted_report` | Posting excluded |
+| Last confirmed posted document | `last_sara_post` | Posting excluded |
+| Clear/posted history views | `posted_history` | Posting excluded |
+
+## 7. Internal legacy mechanisms intentionally not copied
+
+- Pixel-based active-row detection (`find_active_row_yellow_y`) — the Tauri
+  engine uses UIA focus/selection instead.
+- Clipboard-based text entry — `SendInput` Unicode is used.
+- PySide6 painting — React/CSS equivalents.
+
+## Order of work
+
+1. Runtime controls: pause/resume, next step, step mode, manual completion,
+   global hotkeys (foundation for the console).
+2. Report workspace: reports list/upload/save/reopen/summary/view, manual marks.
+3. Knowledge base: catalog/articles/house groups/teach/undo/import, queue edits.
+4. Journal: global job history and recovery dialog.
+5. Console parity: checks table, why/next, quiet, editable fields, house scene,
+   auto-hide, position persistence, expand/collapse.

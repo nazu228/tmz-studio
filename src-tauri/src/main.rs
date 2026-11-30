@@ -22,6 +22,11 @@ fn main() {
             autopilot::autopilot_parse,
             autopilot::autopilot_run,
             autopilot::autopilot_cancel,
+            autopilot::autopilot_pause,
+            autopilot::autopilot_resume,
+            autopilot::autopilot_set_step_mode,
+            autopilot::autopilot_next_step,
+            autopilot::autopilot_control_state,
             autopilot::autopilot_progress,
             autopilot::autopilot_open_console,
         ])

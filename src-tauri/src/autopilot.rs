@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use chrysaor_core::{config, db, molodezhka, policy};
-use chrysaor_uia::engine::{self, CancelFlag, EngineError};
+use chrysaor_uia::engine::{self, ControlFlag, EngineError};
 use chrysaor_uia::progress::{expected_digest, FileJournal, Progress, ProgressSink};
 use chrysaor_uia::uia_driver::UiaScreen;
 use chrysaor_uia::window;
@@ -21,14 +21,14 @@ use chrysaor_uia::window;
 /// mouse/keyboard input, so a second concurrent run would interleave.
 pub struct AutopilotState {
     running: AtomicBool,
-    cancel: CancelFlag,
+    control: ControlFlag,
 }
 
 impl AutopilotState {
     pub fn new() -> Self {
         Self {
             running: AtomicBool::new(false),
-            cancel: std::sync::Arc::new(AtomicBool::new(false)),
+            control: std::sync::Arc::new(engine::RunControl::default()),
         }
     }
 }
@@ -186,7 +186,7 @@ fn run_engine(
     hwnd: isize,
     report: Value,
     journal_path: String,
-    cancel: CancelFlag,
+    control: ControlFlag,
 ) -> Value {
     let expected = match policy::ExpectedDocument::from_report(&report) {
         Ok(expected) => expected,
@@ -231,7 +231,7 @@ fn run_engine(
     });
     let options = engine::RunOptions {
         require_costs: true,
-        cancel: Some(cancel),
+        control: Some(control),
         ..Default::default()
     };
     match engine::Engine::with_options(screen, expected, progress, Some(sink), options) {
@@ -264,10 +264,12 @@ pub async fn autopilot_run(
             "error": "Автопилот уже выполняется. Дождитесь завершения.",
         }));
     }
-    let cancel = std::sync::Arc::clone(&state.cancel);
-    cancel.store(false, Ordering::SeqCst);
+    let control = std::sync::Arc::clone(&state.control);
+    control.cancel.store(false, Ordering::SeqCst);
+    control.paused.store(false, Ordering::SeqCst);
+    control.advance.store(false, Ordering::SeqCst);
     let result = tauri::async_runtime::spawn_blocking(move || {
-        run_engine(app, hwnd, report, journal, cancel)
+        run_engine(app, hwnd, report, journal, control)
     })
     .await
     .map_err(|error| error.to_string())?;
@@ -278,7 +280,45 @@ pub async fn autopilot_run(
 /// Stop after the current row. The row in flight is never interrupted.
 #[tauri::command]
 pub fn autopilot_cancel(state: State<'_, AutopilotState>) {
-    state.cancel.store(true, Ordering::SeqCst);
+    state.control.cancel.store(true, Ordering::SeqCst);
+    state.control.paused.store(false, Ordering::SeqCst);
+}
+
+/// Pause before the next row/stage (the current row completes first).
+#[tauri::command]
+pub fn autopilot_pause(state: State<'_, AutopilotState>) {
+    state.control.paused.store(true, Ordering::SeqCst);
+}
+
+/// Resume a paused run.
+#[tauri::command]
+pub fn autopilot_resume(state: State<'_, AutopilotState>) {
+    state.control.paused.store(false, Ordering::SeqCst);
+}
+
+/// Step mode: block before every material row until `autopilot_next_step`.
+#[tauri::command]
+pub fn autopilot_set_step_mode(state: State<'_, AutopilotState>, enabled: bool) {
+    state.control.step.store(enabled, Ordering::SeqCst);
+    if !enabled {
+        state.control.advance.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Release one step (no-op when step mode is off).
+#[tauri::command]
+pub fn autopilot_next_step(state: State<'_, AutopilotState>) {
+    state.control.advance.store(true, Ordering::SeqCst);
+}
+
+/// Live control state for the console (reopen/resync).
+#[tauri::command]
+pub fn autopilot_control_state(state: State<'_, AutopilotState>) -> Value {
+    json!({
+        "running": state.running.load(Ordering::SeqCst),
+        "paused": state.control.paused.load(Ordering::SeqCst),
+        "step": state.control.step.load(Ordering::SeqCst),
+    })
 }
 
 /// Re-read the journal of one document (panel rehydration).
