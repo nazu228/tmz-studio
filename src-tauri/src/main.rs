@@ -40,6 +40,7 @@ fn main() {
             autopilot::autopilot_next_step,
             autopilot::autopilot_control_state,
             autopilot::autopilot_progress,
+            autopilot::autopilot_jobs,
             autopilot::autopilot_open_console,
         ])
         .setup(|app| {

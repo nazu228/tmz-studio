@@ -216,9 +216,24 @@ CREATE TABLE IF NOT EXISTS autopilot_manual_marks (
     created_at TEXT NOT NULL,
     PRIMARY KEY (report_id, doc_key)
 );
+CREATE TABLE IF NOT EXISTS autopilot_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id TEXT,
+    doc_key TEXT,
+    filename TEXT,
+    house TEXT,
+    journal TEXT,
+    status TEXT NOT NULL,
+    rows INTEGER NOT NULL DEFAULT 0,
+    elapsed_ms INTEGER NOT NULL DEFAULT 0,
+    verify_ok INTEGER,
+    error TEXT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT
+);
 "#;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 2;
+pub const CURRENT_SCHEMA_VERSION: i64 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacyImport {
@@ -259,6 +274,43 @@ fn saved_report_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SavedRepor
         ready_count: row.get::<_, i64>(9)? as usize,
         attention_count: row.get::<_, i64>(10)? as usize,
         opened_at: row.get(11)?,
+    })
+}
+
+/// One autopilot run in the local history (legacy `journal.history()`, without
+/// the excluded posting records).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct AutopilotJob {
+    pub id: i64,
+    pub report_id: String,
+    pub doc_key: String,
+    pub filename: String,
+    pub house: String,
+    pub journal: String,
+    pub status: String,
+    pub rows: usize,
+    pub elapsed_ms: u64,
+    pub verify_ok: Option<bool>,
+    pub error: String,
+    pub started_at: String,
+    pub finished_at: String,
+}
+
+fn autopilot_job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AutopilotJob> {
+    Ok(AutopilotJob {
+        id: row.get(0)?,
+        report_id: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+        doc_key: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+        filename: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+        house: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        journal: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
+        status: row.get(6)?,
+        rows: row.get::<_, i64>(7)? as usize,
+        elapsed_ms: row.get::<_, i64>(8)? as u64,
+        verify_ok: row.get::<_, Option<i64>>(9)?.map(|value| value != 0),
+        error: row.get::<_, Option<String>>(10)?.unwrap_or_default(),
+        started_at: row.get(11)?,
+        finished_at: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
     })
 }
 
@@ -478,6 +530,12 @@ impl Db {
                     .map_err(|error| error.to_string())?;
             }
             1 => {
+                tx.execute_batch(AUTOPILOT_SCHEMA_SQL)
+                    .map_err(|error| error.to_string())?;
+                tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
+                    .map_err(|error| error.to_string())?;
+            }
+            2 => {
                 tx.execute_batch(AUTOPILOT_SCHEMA_SQL)
                     .map_err(|error| error.to_string())?;
                 tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
@@ -758,6 +816,76 @@ impl Db {
             marks.insert(row.map_err(|error| error.to_string())?);
         }
         Ok(marks)
+    }
+
+    /// Record the start of one autopilot run. Returns the row id used by
+    /// [`Db::finish_job`].
+    pub fn start_job(
+        &self,
+        report_id: &str,
+        doc_key: &str,
+        filename: &str,
+        house: &str,
+        journal: &str,
+    ) -> Result<i64, String> {
+        let now = chrono::Utc::now().to_rfc3339();
+        self.conn
+            .execute(
+                "INSERT INTO autopilot_jobs
+                 (report_id, doc_key, filename, house, journal, status, started_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6)",
+                params![report_id, doc_key, filename, house, journal, now],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn finish_job(
+        &self,
+        id: i64,
+        status: &str,
+        rows: usize,
+        elapsed_ms: u64,
+        verify_ok: Option<bool>,
+        error: &str,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE autopilot_jobs
+                 SET status = ?2, rows = ?3, elapsed_ms = ?4, verify_ok = ?5,
+                     error = ?6, finished_at = ?7
+                 WHERE id = ?1",
+                params![
+                    id,
+                    status,
+                    rows as i64,
+                    elapsed_ms as i64,
+                    verify_ok.map(|value| if value { 1i64 } else { 0i64 }),
+                    error,
+                    chrono::Utc::now().to_rfc3339(),
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn autopilot_jobs(&self, limit: usize) -> Result<Vec<AutopilotJob>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, report_id, doc_key, filename, house, journal, status,
+                        rows, elapsed_ms, verify_ok, error, started_at, finished_at
+                 FROM autopilot_jobs ORDER BY id DESC LIMIT ?1",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map([limit as i64], autopilot_job_from_row)
+            .map_err(|error| error.to_string())?;
+        let mut collected = Vec::new();
+        for row in rows {
+            collected.push(row.map_err(|error| error.to_string())?);
+        }
+        Ok(collected)
     }
 
     /// Seeded once, exactly like `MolodezhkaKnowledgeBase.init_kb_tables`.
@@ -1763,6 +1891,37 @@ mod tests {
     }
 
     #[test]
+    fn autopilot_jobs_roundtrip() {
+        let app_dir = temp_dir("job-history");
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
+        let id = db
+            .start_job(
+                "abc123",
+                "Дом 1|Статья",
+                "report.xls",
+                "Дом 1",
+                "C:/app/journal.json",
+            )
+            .expect("start");
+        assert!(id > 0);
+        assert_eq!(db.autopilot_jobs(10).expect("list").len(), 1);
+        let running = &db.autopilot_jobs(10).expect("list")[0];
+        assert_eq!(running.status, "running");
+        assert_eq!(running.filename, "report.xls");
+        assert!(running.finished_at.is_empty());
+        db.finish_job(id, "failed", 7, 1234, Some(false), "Не найдена подсказка")
+            .expect("finish");
+        let job = &db.autopilot_jobs(10).expect("list")[0];
+        assert_eq!(job.status, "failed");
+        assert_eq!(job.rows, 7);
+        assert_eq!(job.elapsed_ms, 1234);
+        assert_eq!(job.verify_ok, Some(false));
+        assert_eq!(job.error, "Не найдена подсказка");
+        assert!(!job.finished_at.is_empty());
+        let _ = std::fs::remove_dir_all(&app_dir);
+    }
+
+    #[test]
     fn schema_one_upgrades_to_two_without_data_loss() {
         let app_dir = temp_dir("schema-v2");
         let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
@@ -1774,6 +1933,7 @@ mod tests {
             .execute_batch(
                 "DROP TABLE autopilot_reports;
                  DROP TABLE autopilot_manual_marks;
+                 DROP TABLE autopilot_jobs;
                  PRAGMA user_version = 1;",
             )
             .expect("simulate schema 1");
@@ -1794,19 +1954,21 @@ mod tests {
             .conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
-                 AND name IN ('autopilot_reports', 'autopilot_manual_marks')",
+                 AND name IN ('autopilot_reports', 'autopilot_manual_marks', 'autopilot_jobs')",
                 [],
                 |row| row.get(0),
             )
             .expect("new tables");
-        assert_eq!(tables, 2);
+        assert_eq!(tables, 3);
         let backups: Vec<String> = std::fs::read_dir(app_dir.join("backups"))
             .expect("backups")
             .filter_map(Result::ok)
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
         assert!(
-            backups.iter().any(|name| name.starts_with("database-v1-to-v2-")),
+            backups
+                .iter()
+                .any(|name| name.starts_with(&format!("database-v1-to-v{CURRENT_SCHEMA_VERSION}-"))),
             "{backups:?}"
         );
         let _ = std::fs::remove_dir_all(&app_dir);

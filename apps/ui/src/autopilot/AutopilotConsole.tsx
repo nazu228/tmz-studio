@@ -24,6 +24,7 @@ import {
   resumeAutopilot,
   setStepMode,
   type AutopilotDocument,
+  type AutopilotJob,
   type AutopilotOutcome,
   type AutopilotProgress,
   type AutopilotQueue,
@@ -34,6 +35,7 @@ import {
   type KbHouseGroups,
   type MaterialRule,
   listTargets,
+  listJobs,
   loadProgress,
   listReports,
   onProgress,
@@ -146,6 +148,9 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   const [results, setResults] = useState<Record<number, AutopilotOutcome>>({})
   const [manualDone, setManualDone] = useState<Record<number, boolean>>({})
   const [reports, setReports] = useState<SavedReport[]>([])
+  const [jobs, setJobs] = useState<AutopilotJob[]>([])
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [jobProgress, setJobProgress] = useState<{ id: number; confirmed: number; added: number } | null>(null)
   const [expanded, setExpanded] = useState<Record<number, boolean>>({})
   const [paused, setPaused] = useState(false)
   const [stepMode, setStepModeState] = useState(false)
@@ -219,9 +224,34 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
       .catch(() => setReports([]))
   }, [])
 
+  const refreshJobs = useCallback(() => {
+    if (!autopilotAvailable()) return
+    listJobs()
+      .then((items) => setJobs(items))
+      .catch(() => setJobs([]))
+  }, [])
+
+  const showJobProgress = useCallback(async (job: AutopilotJob) => {
+    if (!job.journal) {
+      setNotice('Для этой записи нет журнала прогресса.')
+      return
+    }
+    try {
+      const saved = await loadProgress(job.journal)
+      setJobProgress({
+        id: job.id,
+        confirmed: saved?.confirmed_qty.length ?? 0,
+        added: saved?.add_intents.length ?? 0,
+      })
+    } catch (error) {
+      setNotice(String(error))
+    }
+  }, [])
+
   useEffect(() => {
     refreshReports()
-  }, [refreshReports])
+    refreshJobs()
+  }, [refreshReports, refreshJobs])
 
   const loadKbHouses = useCallback(() => {
     kbHouseGroups().then(setKbHousesData).catch((error) => setKbNotice(String(error)))
@@ -453,12 +483,18 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
     }
     setNotice('')
     setPaused(false)
+    setJobProgress(null)
     setRunning({ doc, rows: doc.items_count })
     void loadProgress(doc.journal)
       .then((existing) => setProgress(existing))
       .catch(() => setProgress(null))
     try {
-      const outcome = await runAutopilot(hwnd, doc.report, doc.journal)
+      const outcome = await runAutopilot(hwnd, doc.report, doc.journal, {
+        reportId: queue?.report_id ?? '',
+        docKey: doc.doc_key,
+        filename: queue?.filename ?? '',
+        house: doc.house,
+      })
       setResults((current) => ({ ...current, [doc.doc_index]: outcome }))
       if (!outcome.success && outcome.error) {
         setNotice(outcome.error)
@@ -469,8 +505,9 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
       return null
     } finally {
       setRunning(null)
+      refreshJobs()
     }
-  }, [hwnd])
+  }, [hwnd, queue, refreshJobs])
 
   const runReadyQueue = useCallback(async () => {
     if (!queue) return
@@ -600,6 +637,60 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                 </button>
               </div>
             ))}
+          </div>
+        )}
+
+        {jobs.length > 0 && (
+          <div className="ap-history">
+            <button
+              type="button"
+              className="ap-history-toggle"
+              onClick={() => setHistoryOpen((current) => !current)}
+            >
+              🕘 История запусков ({jobs.length}) {historyOpen ? '▾' : '▸'}
+            </button>
+            {historyOpen && (
+              <div className="ap-history-body">
+                {jobs.slice(0, 12).map((job) => (
+                  <div key={job.id} className="ap-history-row">
+                    <span
+                      className={`ap-chip ${
+                        job.status === 'success' ? 'ok' : job.status === 'failed' ? 'fail' : 'warn'
+                      }`}
+                    >
+                      {job.status === 'success'
+                        ? 'успех'
+                        : job.status === 'failed'
+                          ? 'ошибка'
+                          : job.status === 'cancelled'
+                            ? 'остановлен'
+                            : 'прерван'}
+                    </span>
+                    <span className="ap-history-name" title={job.error || job.filename}>
+                      {job.filename || job.doc_key}
+                    </span>
+                    <span className="ap-history-meta">
+                      {job.house} · {job.rows} стр. · {Math.round(job.elapsed_ms / 1000)} с ·{' '}
+                      {job.started_at.slice(0, 16).replace('T', ' ')}
+                    </span>
+                    <button type="button" className="ap-btn-mini" onClick={() => void showJobProgress(job)}>
+                      Прогресс
+                    </button>
+                    {job.error && <span className="ap-history-error">{job.error}</span>}
+                  </div>
+                ))}
+                <p className="ap-kb-hint">
+                  Продолжить прерванный прогон: открой тот же отчёт из «Сохранённых» и нажми
+                  «Заполнить» — движок продолжит с журнала.
+                </p>
+                {jobProgress && (
+                  <p className="ap-kb-hint">
+                    Журнал #{jobProgress.id}: подтверждено количеств {jobProgress.confirmed},
+                    добавлено строк {jobProgress.added}.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         )}
 

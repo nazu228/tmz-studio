@@ -548,12 +548,20 @@ fn engine_error(error: &EngineError) -> Value {
     })
 }
 
+struct JobContext {
+    report_id: String,
+    doc_key: String,
+    filename: String,
+    house: String,
+}
+
 fn run_engine(
     app: AppHandle,
     hwnd: isize,
     report: Value,
     journal_path: String,
     control: ControlFlag,
+    job: Option<JobContext>,
 ) -> Value {
     let expected = match policy::ExpectedDocument::from_report(&report) {
         Ok(expected) => expected,
@@ -588,6 +596,21 @@ fn run_engine(
             return json!({ "success": false, "code": 3, "error": message });
         }
     };
+    let database = config::app_data_dir().ok().and_then(|app_dir| {
+        db::Db::open(&app_dir, &app_dir.join("samples")).ok()
+    });
+    let job_id = match (database.as_ref(), job.as_ref()) {
+        (Some(database), Some(context)) => database
+            .start_job(
+                &context.report_id,
+                &context.doc_key,
+                &context.filename,
+                &context.house,
+                &journal_path,
+            )
+            .ok(),
+        _ => None,
+    };
     let sink_app = app;
     let sink: ProgressSink = Box::new(move |state: &Progress| {
         let _ = sink_app.emit(
@@ -598,27 +621,54 @@ fn run_engine(
     });
     let options = engine::RunOptions {
         require_costs: true,
-        control: Some(control),
+        control: Some(control.clone()),
         ..Default::default()
     };
-    match engine::Engine::with_options(screen, expected, progress, Some(sink), options) {
+    let result = match engine::Engine::with_options(screen, expected, progress, Some(sink), options)
+    {
         Ok(mut engine) => match engine.run() {
             Ok(report) => report.to_json(),
             Err(error) => engine_error(&error),
         },
         Err(error) => engine_error(&error),
+    };
+    if let (Some(database), Some(id)) = (database.as_ref(), job_id) {
+        let status = if result.get("success").and_then(Value::as_bool) == Some(true) {
+            "success"
+        } else if control.cancel.load(Ordering::SeqCst) {
+            "cancelled"
+        } else {
+            "failed"
+        };
+        let rows = result.get("rows").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let elapsed_ms = result
+            .get("elapsed_ms")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0) as u64;
+        let verify_ok = result
+            .get("verify")
+            .and_then(|verify| verify.get("ok"))
+            .and_then(Value::as_bool);
+        let error = result.get("error").and_then(Value::as_str).unwrap_or("");
+        let _ = database.finish_job(id, status, rows, elapsed_ms, verify_ok, error);
     }
+    result
 }
 
 /// Supervised fill of one document. Returns the final report; live progress
 /// arrives on the `autopilot-progress` event (one event per journal save).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn autopilot_run(
     app: AppHandle,
     state: State<'_, AutopilotState>,
     hwnd: isize,
     report: Value,
     journal: String,
+    report_id: Option<String>,
+    doc_key: Option<String>,
+    filename: Option<String>,
+    house: Option<String>,
 ) -> Result<Value, String> {
     if state
         .running
@@ -635,13 +685,29 @@ pub async fn autopilot_run(
     control.cancel.store(false, Ordering::SeqCst);
     control.paused.store(false, Ordering::SeqCst);
     control.advance.store(false, Ordering::SeqCst);
+    let job = report_id.map(|report_id| JobContext {
+        report_id,
+        doc_key: doc_key.unwrap_or_default(),
+        filename: filename.unwrap_or_default(),
+        house: house.unwrap_or_default(),
+    });
     let result = tauri::async_runtime::spawn_blocking(move || {
-        run_engine(app, hwnd, report, journal, control)
+        run_engine(app, hwnd, report, journal, control, job)
     })
     .await
     .map_err(|error| error.to_string())?;
     state.running.store(false, Ordering::SeqCst);
     Ok(result)
+}
+
+/// Recent autopilot runs from the local history (legacy `journal.history()`,
+/// without the excluded posting records).
+#[tauri::command]
+pub async fn autopilot_jobs(limit: Option<usize>) -> Result<Value, String> {
+    let app_dir = config::app_data_dir()?;
+    let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+    let jobs = database.autopilot_jobs(limit.unwrap_or(30).clamp(1, 200))?;
+    Ok(json!({ "success": true, "jobs": jobs }))
 }
 
 /// Stop after the current row. The row in flight is never interrupted.

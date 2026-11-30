@@ -77,6 +77,23 @@ export interface AutopilotProgress {
   creation_intent: boolean
 }
 
+/** One run from the local autopilot history (legacy `journal.history()`). */
+export interface AutopilotJob {
+  id: number
+  report_id: string
+  doc_key: string
+  filename: string
+  house: string
+  journal: string
+  status: 'running' | 'success' | 'failed' | 'cancelled' | string
+  rows: number
+  elapsed_ms: number
+  verify_ok: boolean | null
+  error: string
+  started_at: string
+  finished_at: string
+}
+
 export interface AutopilotVerifyCheck {
   field?: string
   expected?: unknown
@@ -152,8 +169,23 @@ export async function runAutopilot(
   hwnd: number,
   report: unknown,
   journal: string,
+  context?: { reportId: string; docKey: string; filename: string; house: string },
 ): Promise<AutopilotOutcome> {
-  return invoke<AutopilotOutcome>('autopilot_run', { hwnd, report, journal })
+  return invoke<AutopilotOutcome>('autopilot_run', {
+    hwnd,
+    report,
+    journal,
+    reportId: context?.reportId,
+    docKey: context?.docKey,
+    filename: context?.filename,
+    house: context?.house,
+  })
+}
+
+/** Recent autopilot runs, newest first. */
+export async function listJobs(limit = 30): Promise<AutopilotJob[]> {
+  const response = await invoke<{ success: boolean; jobs: AutopilotJob[] }>('autopilot_jobs', { limit })
+  return response.jobs ?? []
 }
 
 export async function cancelAutopilot(): Promise<void> {

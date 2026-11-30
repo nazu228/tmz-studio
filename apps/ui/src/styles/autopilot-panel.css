@@ -504,3 +504,68 @@
   color: var(--text-muted);
   font-size: 11px;
 }
+
+/* Autopilot run history (legacy journal.history, posting excluded). */
+.ap-history {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ap-history-toggle {
+  align-self: flex-start;
+  padding: 3px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.5);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.ap-history-toggle:hover {
+  color: var(--text);
+}
+
+.ap-history-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.ap-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.ap-history-name {
+  flex: 1 1 160px;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-history-meta {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.ap-history-error {
+  flex-basis: 100%;
+  color: #f87171;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.ap-chip.fail {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(127, 29, 29, 0.35);
+  color: #fca5a5;
+}

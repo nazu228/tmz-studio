@@ -38,11 +38,11 @@ operator functions missing; **Missing** — not ported yet.
 |---|---|---|---|
 | Per-document intents + digest | `FileJournal` | Done | JSON journal, atomic writes |
 | Resume in the same draft | journal stages | Done | proven live (test B) |
-| Global job history | `Journal` SQLite (`jobs`, `events`, 137 jobs) | Missing | only per-document files |
-| Screen progress history | `screen_progress` events (10132) | Missing | Tauri events only, not persisted |
-| Recover queue (restore costs/headers, lost form, confirmed loss) | `recover_queue` | Missing | console has no recovery dialog |
-| Manual journal conflicts | `manual_journal_conflicts` | Missing | |
-| Queue identity / linked records | `queue_identity`, `linked_records` | Missing | posting links excluded |
+| Global job history | `Journal` SQLite (`jobs`, `events`, 137 jobs) | Done | `autopilot_jobs` + «История запусков» |
+| Screen progress history | `screen_progress` events (10132) | Partial | journal JSON per document, no event log |
+| Recover queue (restore costs/headers, lost form, confirmed loss) | `recover_queue` | Partial | resume via stable journal + UI hint; no restore dialog |
+| Manual journal conflicts | `manual_journal_conflicts` | Missing | manual marks + queue resume exist |
+| Queue identity / linked records | `queue_identity`, `linked_records` | Posting excluded | posting links excluded |
 
 ## 3. Report workspace
 
