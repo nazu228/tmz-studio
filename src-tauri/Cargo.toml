@@ -1,6 +1,6 @@
 [package]
 name = "chrysaor-tauri"
-version = "1.4.2"
+version = "1.4.3"
 edition = "2021"
 description = "TMZ Studio desktop shell"
 build = "build.rs"

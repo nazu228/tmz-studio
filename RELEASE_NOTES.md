@@ -1,15 +1,16 @@
-# TMZ Studio 1.4.2
+# TMZ Studio 1.4.3
 
-Compact document editing in the autopilot panel.
+Загрузка базы материалов из файла.
 
-- One «Изменить» button per document replaces the old separate rows/edit views.
-- Inline fields for МКД (house group), статья and назначение with dropdown
-  suggestions from your knowledge base.
-- Material rows are now editable directly: quantity, name with live catalog
-  search (suggestions from your 1C nomenclature), unit, add and remove rows.
-- Saving re-validates the document before it can enter a run; the house group
-  rule is remembered for the warehouse.
-- Tighter document cards and controls across the panel.
+- «База знаний 1С → Справочник»: кнопка «📂 Загрузить файл базы».
+- Поддерживаются `.txt`/`.csv` (одна позиция в строке) и Excel-форматы
+  `.xls`/`.xlsx`/`.xlsm`/`.ods`/`.xlsb` (первый непустой лист).
+- В Excel распознаются колонки «Код», «Наименование», «Единица», «Счет»;
+  без шапки берётся первая непустая колонка как список позиций.
+- Импорт обновляет существующие позиции (код/единица/счёт) и добавляет новые;
+  дубликаты пропускаются. Итог: позиций в файле / новых / обновлено / всего.
+- Улучшен редактор документа: компактные поля МКД/статья/назначение,
+  редактируемые строки материалов с поиском по справочнику.
 
-Safety is unchanged: documents are never saved or posted in 1C, and every run
-stays supervised with stop/pause/step controls and global Esc/Pause hotkeys.
+Безопасность прежняя: документы 1С никогда не сохраняются и не проводятся;
+черновик закрывается вручную. Обновление с 1.2.1+ работает автоматически.
