@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 use chrysaor_core::{config, db, molodezhka, policy};
 use chrysaor_uia::engine::{self, ControlFlag, EngineError};
@@ -32,6 +33,29 @@ impl AutopilotState {
         Self {
             running: AtomicBool::new(false),
             control: std::sync::Arc::new(engine::RunControl::default()),
+        }
+    }
+
+    /// Global hotkey handler: Esc stops after the current row.
+    pub fn hotkey_stop(&self) {
+        if !self.running.load(Ordering::SeqCst) {
+            return;
+        }
+        self.control.cancel.store(true, Ordering::SeqCst);
+        self.control.paused.store(false, Ordering::SeqCst);
+    }
+
+    /// Global hotkey handler: Pause releases one step in step mode,
+    /// otherwise toggles pause.
+    pub fn hotkey_pause(&self) {
+        if !self.running.load(Ordering::SeqCst) {
+            return;
+        }
+        if self.control.step.load(Ordering::SeqCst) {
+            self.control.advance.store(true, Ordering::SeqCst);
+        } else {
+            let paused = self.control.paused.load(Ordering::SeqCst);
+            self.control.paused.store(!paused, Ordering::SeqCst);
         }
     }
 }
@@ -691,12 +715,21 @@ pub async fn autopilot_run(
         filename: filename.unwrap_or_default(),
         house: house.unwrap_or_default(),
     });
+    // Global operator hotkeys for the duration of the run only: Esc stops
+    // after the current row, Pause releases one step / toggles pause. They
+    // are unregistered when the run ends so the rest of the desktop gets
+    // its keys back.
+    let _ = app.global_shortcut().register("Escape");
+    let _ = app.global_shortcut().register("Pause");
+    let run_app = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        run_engine(app, hwnd, report, journal, control, job)
+        run_engine(run_app, hwnd, report, journal, control, job)
     })
-    .await
-    .map_err(|error| error.to_string())?;
+    .await;
+    let _ = app.global_shortcut().unregister("Escape");
+    let _ = app.global_shortcut().unregister("Pause");
     state.running.store(false, Ordering::SeqCst);
+    let result = result.map_err(|error| error.to_string())?;
     Ok(result)
 }
 

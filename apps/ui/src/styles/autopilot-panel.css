@@ -639,3 +639,68 @@
   color: var(--text-muted);
   font-size: 10px;
 }
+
+.ap-house {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 26px;
+  height: 34px;
+  align-items: flex-end;
+}
+
+.ap-house-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.ap-house::after {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #64748b;
+  box-shadow: 0 0 0 2px #0b1220;
+  content: '';
+}
+
+.ap-house.state-idle::after { background: #64748b; }
+.ap-house.state-run::after {
+  background: #a78bfa;
+  animation: ap-house-pulse 1.2s ease-in-out infinite;
+}
+.ap-house.state-ok::after { background: #34d399; }
+.ap-house.state-err::after { background: #f87171; }
+.ap-house.state-muted::after { background: #475569; }
+.ap-house-large { width: 56px; height: 66px; }
+
+@keyframes ap-house-pulse {
+  50% { opacity: 0.35; }
+}
+
+.iso-shadow { fill: #070d18; opacity: 0.55; }
+.iso-base { fill: #111827; stroke: #475569; stroke-width: 0.9; }
+.iso-left { fill: var(--house-left); stroke: #738096; stroke-width: 0.7; }
+.iso-right { fill: var(--house-right); stroke: #5c6b83; stroke-width: 0.7; }
+.iso-roof { fill: var(--house-roof); stroke: #a0adbf; stroke-width: 0.9; }
+.iso-roof-inset { fill: #334155; stroke: #718096; stroke-width: 0.7; }
+.iso-foundation { fill: #1a2434; stroke: #59677b; stroke-width: 0.5; }
+.iso-stairwell { fill: #101c2b; opacity: 0.6; }
+.iso-seams { fill: none; stroke: #8592a6; stroke-width: 0.5; opacity: 0.4; }
+.iso-window { fill: #a1b3ca; opacity: 0.36; }
+.iso-window.lit { fill: #ded3b3; opacity: 0.85; }
+.iso-sills { fill: none; stroke: #9ba8ba; stroke-width: 0.6; opacity: 0.5; }
+.iso-balcony { fill: #4f5c70; fill-opacity: 0.5; stroke: #9ba7bb; stroke-width: 0.7; }
+.iso-door { fill: #101927; stroke: #8b98ac; stroke-width: 0.7; }
+.iso-canopy, .iso-steps { fill: #2b3647; stroke: #8b98ac; stroke-width: 0.5; }
+.iso-parapet { fill: #3c4a5d; stroke: #8b98ac; stroke-width: 0.5; }
+.iso-equipment-front { fill: #334155; stroke: #8b98ac; stroke-width: 0.4; }
+.iso-equipment-side { fill: #243247; stroke: #7c8ca3; stroke-width: 0.4; }
+.iso-equipment-top { fill: #475569; stroke: #a0adbf; stroke-width: 0.4; }
+.iso-vent-grille { fill: none; stroke: #94a3b8; stroke-width: 0.4; opacity: 0.7; }
+.iso-aerial { fill: none; stroke: #94a3b8; stroke-width: 0.6; }
+.iso-glow-wide { fill: none; stroke: #22d3ee; stroke-width: 6; opacity: 0.18; }
+.iso-glow-edge { fill: none; stroke: #67e8f9; stroke-width: 1.1; opacity: 0.8; }

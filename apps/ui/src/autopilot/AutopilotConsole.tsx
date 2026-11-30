@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { houseSvg } from './houseScene'
 import {
   autopilotAvailable,
   cancelAutopilot,
@@ -155,6 +156,19 @@ function nextAction(progress: AutopilotProgress | null, rows: number): string {
   const confirmed = progress.confirmed_qty?.length ?? 0
   if (confirmed < rows) return `Строка ${confirmed + 1}: количество`
   return 'Сверка документа'
+}
+
+function houseState(
+  outcome: AutopilotOutcome | undefined,
+  running: RunningState | null,
+  doc: AutopilotDocument,
+  manual: boolean,
+): string {
+  if (outcome?.success) return 'state-ok'
+  if (outcome && !outcome.success) return 'state-err'
+  if (running?.doc.doc_index === doc.doc_index) return 'state-run'
+  if (manual) return 'state-muted'
+  return 'state-idle'
 }
 
 export function AutopilotConsole({ onClose, embedded = false, standalone = false }: { onClose?: () => void; embedded?: boolean; standalone?: boolean }) {
@@ -602,22 +616,6 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   }, [queue, results, manualDone, runDocument])
 
   useEffect(() => {
-    if (!running) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        void stopRun()
-      } else if (event.key === 'Pause' || event.code === 'Pause') {
-        event.preventDefault()
-        if (stepMode) void nextStep()
-        else void togglePause()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [running, stepMode, stopRun, nextStep, togglePause])
-
-  useEffect(() => {
     return () => { stopAll.current = true }
   }, [])
 
@@ -827,6 +825,11 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                 return (
                   <div key={doc.doc_index} className="ap-doc">
                     <div className="ap-doc-line">
+                      <span
+                        className={`ap-house ${houseState(outcome, running, doc, Boolean(manualDone[doc.doc_index]))}`}
+                        dangerouslySetInnerHTML={{ __html: houseSvg(doc.house) }}
+                        title={doc.house}
+                      />
                       <span className="ap-doc-house">{doc.house || `Документ ${doc.doc_index}`}</span>
                       <span className="ap-doc-meta">{doc.doc_date} · позиций: {doc.items_count}</span>
                       <span className={`ap-chip ${doc.ready ? 'ok' : 'warn'}`}>
@@ -983,6 +986,11 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
         {running && (
           <div className="ap-progress">
             <div className="ap-progress-line">
+              <span
+                className="ap-house ap-house-large state-run"
+                dangerouslySetInnerHTML={{ __html: houseSvg(running.doc.house, true) }}
+                title={running.doc.house}
+              />
               <span>{running.doc.house || `Документ ${running.doc.doc_index}`}</span>
               <span className="font-mono">строка {rowsDone} / {running.rows}</span>
               <button type="button" className="ap-btn" onClick={() => void togglePause()}>

@@ -81,17 +81,17 @@ operator functions missing; **Missing** — not ported yet.
 | Verify checks table | `ChecksModel` | Done | field/status/expected/actual table |
 | Per-document errors | state `error` | Done | |
 | «Почему?» / «Что дальше?» | `explain_blocker/next` | Done | journal-derived «Сейчас: …» line |
-| Quiet mode | `toggle_quiet` | Missing | |
+| Quiet mode | `toggle_quiet` | N/A | new console has no sounds |
 | Pause/resume buttons | `pause_button` | Done | |
 | Retry / manual next / approve | console buttons | Partial | retry/step/manual done; approve excluded |
 | Editable group/article/purpose | `edit_group/article/purpose` | Done | inline queue editor |
-| House scene animation (MiniHouse/HouseScene) | `district_geometry` | Missing | |
+| House scene animation (MiniHouse/HouseScene) | `district_geometry` | Done | isometric mini-house per document + state dot; full district map not ported |
 | Material icons / glow animation | `_draw_material_icon` | Missing | |
-| Checks table model | `ChecksModel` | Missing | |
-| Auto-hide when 1C not foreground | `ForegroundMonitor` | Missing | |
-| Drag bar / position persistence | `DragBar`, `sara.ini` | Missing | window position not saved |
+| Checks table model | `ChecksModel` | Done | `ap-checks-table` |
+| Auto-hide when 1C not foreground | `ForegroundMonitor` | N/A | legacy config used `always_visible=True`; window is always-on-top |
+| Drag bar / position persistence | `DragBar`, `sara.ini` | Done | `tauri-plugin-window-state` |
 | Expand / collapse | `set_expanded` | Done | rows/KB/history/checks |
-| Global hotkeys (Esc stop, Pause step) | `_hotkeys` | Partial | work in the console window; system-wide pending |
+| Global hotkeys (Esc stop, Pause step) | `_hotkeys` | Done | registered only while a run is active |
 | Operator state colors/phrases | `_phrase`, state colors | Partial | |
 
 ## 6. Excluded (safety)

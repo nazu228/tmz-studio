@@ -8,12 +8,29 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_global_shortcut::{Code, ShortcutState};
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    let state = app.state::<autopilot::AutopilotState>();
+                    match shortcut.key {
+                        Code::Escape => state.hotkey_stop(),
+                        Code::Pause => state.hotkey_pause(),
+                        _ => {}
+                    }
+                })
+                .build(),
+        )
         .manage(autopilot::AutopilotState::new())
         .invoke_handler(tauri::generate_handler![
             autopilot::autopilot_window_title,
