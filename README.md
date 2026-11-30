@@ -63,6 +63,8 @@ own installation, or import your existing database (see below).
   `Programs\TMZ_Studio\database\database.sqlite` read-only, with validation
   and a backup. An existing target is never overwritten.
 - Schema migrations are versioned and always create a backup first.
+- Updating from GitHub (fresh machine, in-app updater, manual fallback):
+  see [docs/UPDATING.md](docs/UPDATING.md).
 
 ## Releases
 
