@@ -4,6 +4,7 @@ import './styles/animations.css'
 import './styles/main.css'
 import './styles/components.css'
 import './styles/autopilot.css'
+import './styles/autopilot-panel.css'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 

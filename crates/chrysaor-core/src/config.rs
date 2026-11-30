@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use std::path::PathBuf;
 
-pub const APP_VERSION: &str = "1.1.6";
-pub const RELEASE_DATE: &str = "10 ноября 2026";
+pub const APP_VERSION: &str = "1.2.0";
+pub const RELEASE_DATE: &str = "30 ноября 2026";
 
 pub const MONTHS: [&str; 12] = [
     "Январь",

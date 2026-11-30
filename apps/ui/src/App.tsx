@@ -1,5 +1,6 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { bootLegacy } from './legacy/boot'
+import { AutopilotConsole } from './autopilot/AutopilotConsole'
 
 /**
  * Phase 1 shell: byte-faithful replica of the original Qt WebEngine shell.
@@ -15,6 +16,7 @@ import { bootLegacy } from './legacy/boot'
  *   - autopilot tab content (Phase 4, Rust core)
  */
 export default function App() {
+  const [autopilotOpen, setAutopilotOpen] = useState(false)
   useEffect(() => {
     void bootLegacy()
   }, [])
@@ -31,7 +33,7 @@ export default function App() {
             </button>
             <div className="brand-titles">
               <div className="brand-main-title" id="brand-title">
-                TMZ STUDIO <span className="brand-region">(Демо-Город)</span> <span className="version-badge">v1.1.6</span>
+                TMZ STUDIO <span className="brand-region">(Демо-Город)</span> <span className="version-badge">v1.2.0</span>
               </div>
               <div className="brand-sub-title" id="brand-sub">Студия подготовки ведомостей списания ТМЗ (1С:Предприятие)</div>
             </div>
@@ -56,6 +58,9 @@ export default function App() {
             </button>
             <button type="button" className="btn-header" id="btn-history" title="Открыть журнал сформированных ведомостей">
               📜 Журнал
+            </button>
+            <button type="button" className="btn-header" id="btn-autopilot" title="Пульт автопилота: заполнить документы в 1С из отчёта" onClick={() => setAutopilotOpen(true)}>
+              🚀 Автопилот
             </button>
 
             <div className="window-controls" aria-label="Управление окном">
@@ -414,6 +419,8 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {autopilotOpen && <AutopilotConsole onClose={() => setAutopilotOpen(false)} />}
     </>
   )
 }

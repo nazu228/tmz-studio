@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autopilot;
+
 use chrysaor_core::{config, db};
 use chrysaor_server::{serve, Config};
 use std::net::TcpListener;
@@ -11,6 +13,17 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(autopilot::AutopilotState::new())
+        .invoke_handler(tauri::generate_handler![
+            autopilot::autopilot_window_title,
+            autopilot::autopilot_set_window_title,
+            autopilot::autopilot_targets,
+            autopilot::autopilot_parse,
+            autopilot::autopilot_run,
+            autopilot::autopilot_cancel,
+            autopilot::autopilot_progress,
+        ])
         .setup(|app| {
             let listener = TcpListener::bind(("127.0.0.1", 0))?;
             listener.set_nonblocking(true)?;
