@@ -237,7 +237,7 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   const [manualDone, setManualDone] = useState<Record<number, boolean>>({})
   const [reports, setReports] = useState<SavedReport[]>([])
   const [jobs, setJobs] = useState<AutopilotJob[]>([])
-  const [historyOpen, setHistoryOpen] = useState(false)
+  const [consoleTab, setConsoleTab] = useState<'docs' | 'kb' | 'history'>('docs')
   const [jobProgress, setJobProgress] = useState<{ id: number; confirmed: number; added: number } | null>(null)
   const [expanded, setExpanded] = useState<Record<number, boolean>>({})
   const [editGroup, setEditGroup] = useState('')
@@ -250,7 +250,6 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   const [stepMode, setStepModeState] = useState(false)
   const [notice, setNotice] = useState('')
   const stopAll = useRef(false)
-  const [kbOpen, setKbOpen] = useState(false)
   const [kbTab, setKbTab] = useState<'houses' | 'catalog' | 'articles' | 'materials'>('houses')
   const [kbCatalogData, setKbCatalogData] = useState<KbCatalog | null>(null)
   const [kbCatalogQuery, setKbCatalogQuery] = useState('')
@@ -370,14 +369,14 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   }, [])
 
   useEffect(() => {
-    if (!kbOpen || !autopilotAvailable()) return
+    if (consoleTab !== 'kb' || !autopilotAvailable()) return
     loadKbHouses()
     loadKbArticles()
     loadKbMaterials()
     loadKbCatalog(kbCatalogQuery)
     // The tab data is loaded on first open; explicit buttons refresh it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kbOpen])
+  }, [consoleTab])
 
   const saveHouseGroup = async (doc: AutopilotDocument, value: string) => {
     const group = value.trim()
@@ -677,6 +676,7 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
     setNotice('')
     setPaused(false)
     setJobProgress(null)
+    setConsoleTab('docs')
     setRunning({ doc, rows: doc.items_count })
     void loadProgress(doc.journal)
       .then((existing) => setProgress(existing))
@@ -840,63 +840,72 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
           </div>
         )}
 
-        {jobs.length > 0 && (
-          <div className="ap-history">
-            <button
-              type="button"
-              className="ap-history-toggle"
-              onClick={() => setHistoryOpen((current) => !current)}
-            >
-              🕘 История запусков ({jobs.length}) {historyOpen ? '▾' : '▸'}
-            </button>
-            {historyOpen && (
-              <div className="ap-history-body">
-                {jobs.slice(0, 12).map((job) => (
-                  <div key={job.id} className="ap-history-row">
-                    <span
-                      className={`ap-chip ${
-                        job.status === 'success' ? 'ok' : job.status === 'failed' ? 'fail' : 'warn'
-                      }`}
-                    >
-                      {job.status === 'success'
-                        ? 'успех'
-                        : job.status === 'failed'
-                          ? 'ошибка'
-                          : job.status === 'cancelled'
-                            ? 'остановлен'
-                            : 'прерван'}
-                    </span>
-                    <span className="ap-history-name" title={job.error || job.filename}>
-                      {job.filename || job.doc_key}
-                    </span>
-                    <span className="ap-history-meta">
-                      {job.house} · {job.rows} стр. · {Math.round(job.elapsed_ms / 1000)} с ·{' '}
-                      {job.started_at.slice(0, 16).replace('T', ' ')}
-                    </span>
-                    <button type="button" className="ap-btn-mini" onClick={() => void showJobProgress(job)}>
-                      Прогресс
-                    </button>
-                    {job.error && <span className="ap-history-error">{job.error}</span>}
-                  </div>
-                ))}
-                <p className="ap-kb-hint">
-                  Продолжить прерванный прогон: открой тот же отчёт из «Сохранённых» и нажми
-                  «Заполнить» — движок продолжит с журнала.
-                </p>
-                {jobProgress && (
-                  <p className="ap-kb-hint">
-                    Журнал #{jobProgress.id}: подтверждено количеств {jobProgress.confirmed},
-                    добавлено строк {jobProgress.added}.
-                  </p>
-                )}
-              </div>
-            )}
+        {notice && <p className="ap-notice">{notice}</p>}
+
+        {running && (
+          <div className="ap-progress">
+            <div className="ap-progress-line">
+              <span
+                className="ap-house ap-house-large state-run"
+                dangerouslySetInnerHTML={{ __html: houseSvg(running.doc.house, true) }}
+                title={running.doc.house}
+              />
+              <span>{running.doc.house || `Документ ${running.doc.doc_index}`}</span>
+              <span className="font-mono">строка {rowsDone} / {running.rows}</span>
+              <button type="button" className="ap-btn" onClick={() => void togglePause()}>
+                {paused ? '▶ Продолжить' : '⏸ Пауза'}
+              </button>
+              {stepMode && (
+                <button type="button" className="ap-btn" onClick={() => void nextStep()}>
+                  ⏭ Следующий шаг
+                </button>
+              )}
+              <button type="button" className="ap-btn" onClick={() => void stopRun()}>
+                ⏹ Остановить
+              </button>
+            </div>
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{ width: `${running.rows > 0 ? Math.round((rowsDone / running.rows) * 100) : 0}%` }}
+              />
+            </div>
+            <p className="ap-next">Сейчас: {nextAction(progress, running.rows)}</p>
+            <p className="ap-hotkeys">Esc — остановить · Pause — шаг/пауза</p>
           </div>
         )}
 
-        {notice && <p className="ap-notice">{notice}</p>}
+        {results && Object.values(results).some((outcome) => outcome.success) && (
+          <p className="ap-done">
+            Готово — черновик заполнен и сверен. Закрой его в 1С <b>без сохранения</b>.
+          </p>
+        )}
 
-        {queue && queue.documents.length > 0 && (
+        <div className="ap-tabs">
+          <button
+            type="button"
+            className={`ap-tab ${consoleTab === 'docs' ? 'active' : ''}`}
+            onClick={() => setConsoleTab('docs')}
+          >
+            📄 Документы{queue && queue.documents.length > 0 ? ` (${queue.documents.length})` : ''}
+          </button>
+          <button
+            type="button"
+            className={`ap-tab ${consoleTab === 'kb' ? 'active' : ''}`}
+            onClick={() => setConsoleTab('kb')}
+          >
+            📚 База знаний
+          </button>
+          <button
+            type="button"
+            className={`ap-tab ${consoleTab === 'history' ? 'active' : ''}`}
+            onClick={() => setConsoleTab('history')}
+          >
+            🕘 История{jobs.length > 0 ? ` (${jobs.length})` : ''}
+          </button>
+        </div>
+
+        {consoleTab === 'docs' && queue && queue.documents.length > 0 && (
           <>
             <div className="ap-summary">
               <span className="ap-summary-name">{queue.filename}</span>
@@ -1138,50 +1147,12 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
           </>
         )}
 
-        {running && (
-          <div className="ap-progress">
-            <div className="ap-progress-line">
-              <span
-                className="ap-house ap-house-large state-run"
-                dangerouslySetInnerHTML={{ __html: houseSvg(running.doc.house, true) }}
-                title={running.doc.house}
-              />
-              <span>{running.doc.house || `Документ ${running.doc.doc_index}`}</span>
-              <span className="font-mono">строка {rowsDone} / {running.rows}</span>
-              <button type="button" className="ap-btn" onClick={() => void togglePause()}>
-                {paused ? '▶ Продолжить' : '⏸ Пауза'}
-              </button>
-              {stepMode && (
-                <button type="button" className="ap-btn" onClick={() => void nextStep()}>
-                  ⏭ Следующий шаг
-                </button>
-              )}
-              <button type="button" className="ap-btn" onClick={() => void stopRun()}>
-                ⏹ Остановить
-              </button>
-            </div>
-            <div className="progress-track">
-              <div
-                className="progress-fill"
-                style={{ width: `${running.rows > 0 ? Math.round((rowsDone / running.rows) * 100) : 0}%` }}
-              />
-            </div>
-            <p className="ap-next">Сейчас: {nextAction(progress, running.rows)}</p>
-            <p className="ap-hotkeys">Esc — остановить · Pause — шаг/пауза</p>
-          </div>
+        {consoleTab === 'docs' && (!queue || queue.documents.length === 0) && (
+          <p className="ap-kb-hint">Выбери отчёт (.xls) сверху — очередь документов появится здесь.</p>
         )}
 
-        {results && Object.values(results).some((outcome) => outcome.success) && (
-          <p className="ap-done">
-            Готово — черновик заполнен и сверен. Закрой его в 1С <b>без сохранения</b>.
-          </p>
-        )}
-
-        <div className="ap-kb">
-          <button type="button" className="ap-kb-toggle" onClick={() => setKbOpen((current) => !current)}>
-            {kbOpen ? '▾' : '▸'} База знаний 1С
-          </button>
-          {kbOpen && (
+        {consoleTab === 'kb' && (
+          <div className="ap-kb">
             <div className="ap-kb-body">
               <div className="ap-kb-tabs">
                 {(['houses', 'catalog', 'articles', 'materials'] as const).map((tab) => (
@@ -1338,8 +1309,57 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                 </>
               )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
+
+        {consoleTab === 'history' && (
+          <div className="ap-history">
+            {jobs.length === 0 ? (
+              <p className="ap-kb-hint">Запусков пока не было — заполни документ, история появится здесь.</p>
+            ) : (
+              <div className="ap-history-body">
+                {jobs.slice(0, 12).map((job) => (
+                  <div key={job.id} className="ap-history-row">
+                    <span
+                      className={`ap-chip ${
+                        job.status === 'success' ? 'ok' : job.status === 'failed' ? 'fail' : 'warn'
+                      }`}
+                    >
+                      {job.status === 'success'
+                        ? 'успех'
+                        : job.status === 'failed'
+                          ? 'ошибка'
+                          : job.status === 'cancelled'
+                            ? 'остановлен'
+                            : 'прерван'}
+                    </span>
+                    <span className="ap-history-name" title={job.error || job.filename}>
+                      {job.filename || job.doc_key}
+                    </span>
+                    <span className="ap-history-meta">
+                      {job.house} · {job.rows} стр. · {Math.round(job.elapsed_ms / 1000)} с ·{' '}
+                      {job.started_at.slice(0, 16).replace('T', ' ')}
+                    </span>
+                    <button type="button" className="ap-btn-mini" onClick={() => void showJobProgress(job)}>
+                      Прогресс
+                    </button>
+                    {job.error && <span className="ap-history-error">{job.error}</span>}
+                  </div>
+                ))}
+                <p className="ap-kb-hint">
+                  Продолжить прерванный прогон: открой тот же отчёт из «Сохранённых» и нажми
+                  «Заполнить» — движок продолжит с журнала.
+                </p>
+                {jobProgress && (
+                  <p className="ap-kb-hint">
+                    Журнал #{jobProgress.id}: подтверждено количеств {jobProgress.confirmed},
+                    добавлено строк {jobProgress.added}.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
     </Shell>
   )
 }

@@ -769,3 +769,39 @@
 .ap-item-remove { padding: 2px 6px; }
 .ap-doc-edit-actions { display: flex; gap: 6px; }
 .ap-kb-file-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+
+/* --- Console section tabs: editable stuff on top, no scrolling to the bottom --- */
+.ap-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 10px 0 6px;
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  background: rgba(11, 18, 32, 0.97);
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+.ap-tab {
+  flex: 1;
+  padding: 6px 10px;
+  font-size: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.6);
+  color: #cbd5e1;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.ap-tab:hover { border-color: rgba(148, 163, 184, 0.45); }
+.ap-tab.active {
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.1);
+  color: #d1fae5;
+}
+.ap-progress {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: rgba(11, 18, 32, 0.97);
+}
