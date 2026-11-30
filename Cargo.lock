@@ -458,10 +458,12 @@ dependencies = [
 name = "chrysaor-tauri"
 version = "1.3.0"
 dependencies = [
+ "chrono",
  "chrysaor-core",
  "chrysaor-server",
  "chrysaor-uia",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
