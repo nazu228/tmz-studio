@@ -1,10 +1,47 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for the main window",
-  "windows": ["main"],
+  "description": "Default capability for the app windows (local UI and the loopback-hosted shell)",
+  "windows": [
+    "main",
+    "autopilot-console"
+  ],
   "remote": {
-    "urls": ["http://127.0.0.1:*"]
+    "urls": [
+      "http://127.0.0.1:*"
+    ]
   },
-  "permissions": ["core:default", "updater:default", "process:default", "dialog:default"]
+  "permissions": [
+    "core:default",
+    "updater:default",
+    "process:default",
+    "dialog:default",
+    "allow-autopilot-window-title",
+    "allow-autopilot-set-window-title",
+    "allow-autopilot-targets",
+    "allow-autopilot-parse",
+    "allow-autopilot-reports",
+    "allow-autopilot-reopen",
+    "allow-autopilot-set-manual",
+    "allow-autopilot-kb-catalog",
+    "allow-autopilot-kb-articles",
+    "allow-autopilot-kb-house-groups",
+    "allow-autopilot-kb-import-house-groups",
+    "allow-autopilot-kb-set-house-group",
+    "allow-autopilot-kb-materials",
+    "allow-autopilot-kb-teach",
+    "allow-autopilot-kb-undo-teach",
+    "allow-autopilot-kb-import-catalog",
+    "allow-autopilot-run",
+    "allow-autopilot-cancel",
+    "allow-autopilot-pause",
+    "allow-autopilot-resume",
+    "allow-autopilot-set-step-mode",
+    "allow-autopilot-next-step",
+    "allow-autopilot-control-state",
+    "allow-autopilot-progress",
+    "allow-autopilot-jobs",
+    "allow-autopilot-validate",
+    "allow-autopilot-open-console"
+  ]
 }
