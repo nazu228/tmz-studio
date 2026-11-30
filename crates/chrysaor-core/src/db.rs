@@ -50,6 +50,17 @@ pub struct CatalogRow {
     pub account: String,
 }
 
+/// Result of a catalog file import: how many rows the file had, how many
+/// distinct names, how many were new and how many existing rows were
+/// refreshed.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct CatalogImport {
+    pub submitted: usize,
+    pub unique: usize,
+    pub added: usize,
+    pub updated: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HouseGroupRule {
     pub warehouse_key: String,
@@ -1202,53 +1213,101 @@ impl Db {
     /// Import a user's 1C catalog list (the one-time migration path and the
     /// review UI both land here). Returns the number of newly added names.
     pub fn kb_import_catalog(&self, names: &[String]) -> Result<usize, String> {
-        let submitted: Vec<String> = names
+        let items: Vec<crate::catalog::CatalogItem> = names
             .iter()
-            .map(|name| name.trim().to_string())
-            .filter(|name| !name.is_empty())
+            .map(|name| crate::catalog::CatalogItem {
+                name: name.clone(),
+                code_1c: None,
+                unit: None,
+                account: None,
+            })
             .collect();
-        if submitted.is_empty() {
-            return Err("Вставьте хотя бы одно наименование материала".into());
-        }
-        let unique: Vec<String> = {
+        Ok(self.kb_import_catalog_items(&items)?.added)
+    }
+
+    /// Import parsed catalog rows: new names are added, existing names get
+    /// their code/unit/account refreshed (only the provided columns are
+    /// overwritten). Mirrors new names into `nomenclature_catalog` and logs
+    /// the import like the legacy base upload did.
+    pub fn kb_import_catalog_items(
+        &self,
+        items: &[crate::catalog::CatalogItem],
+    ) -> Result<CatalogImport, String> {
+        let submitted = items.len();
+        let mut unique: Vec<&crate::catalog::CatalogItem> = Vec::new();
+        {
             let mut seen = std::collections::HashSet::new();
-            submitted
-                .iter()
-                .filter(|name| seen.insert((*name).clone()))
-                .cloned()
-                .collect()
-        };
+            for item in items {
+                let name = item.name.trim();
+                if name.is_empty() {
+                    continue;
+                }
+                if seen.insert(name.to_string()) {
+                    unique.push(item);
+                }
+            }
+        }
+        if unique.is_empty() {
+            return Err("Файл не содержит ни одного наименования материала".into());
+        }
         let now = chrono::Local::now()
             .format("%Y-%m-%dT%H:%M:%S%.6f")
             .to_string();
         let mut added = 0usize;
-        for name in &unique {
+        let mut updated = 0usize;
+        for item in &unique {
+            let name = item.name.trim();
+            let unit = item.unit.as_deref().unwrap_or("шт");
+            let account = item.account.as_deref().unwrap_or("10.01");
+            let inserted = self
+                .conn
+                .execute(
+                    "INSERT OR IGNORE INTO kb_1c_catalog
+                        (name, code_1c, unit, account, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![name, item.code_1c, unit, account, now],
+                )
+                .map_err(|error| error.to_string())?;
+            if inserted == 1 {
+                added += 1;
+                self.conn
+                    .execute(
+                        "INSERT OR IGNORE INTO nomenclature_catalog
+                            (name, standard_unit, default_account)
+                         VALUES (?1, ?2, ?3)",
+                        params![name, unit, account],
+                    )
+                    .map_err(|error| error.to_string())?;
+                continue;
+            }
             let changed = self
                 .conn
                 .execute(
-                    "INSERT OR IGNORE INTO kb_1c_catalog (name, unit, account, updated_at)
-                     VALUES (?1, 'шт', '10.01', ?2)",
-                    params![name, now],
+                    "UPDATE kb_1c_catalog SET
+                        code_1c = COALESCE(?1, code_1c),
+                        unit = COALESCE(?2, unit),
+                        account = COALESCE(?3, account),
+                        updated_at = ?4
+                     WHERE name = ?5",
+                    params![item.code_1c, item.unit, item.account, now, name],
                 )
                 .map_err(|error| error.to_string())?;
-            self.conn
-                .execute(
-                    "INSERT OR IGNORE INTO nomenclature_catalog
-                     (name, standard_unit, default_account) VALUES (?1, 'шт', '10.01')",
-                    params![name],
-                )
-                .map_err(|error| error.to_string())?;
-            added += changed;
+            updated += changed;
         }
         self.conn
             .execute(
                 "INSERT INTO kb_catalog_imports
-                 (imported_at, submitted_count, unique_count, added_count)
+                    (imported_at, submitted_count, unique_count, added_count)
                  VALUES (?1, ?2, ?3, ?4)",
-                params![now, submitted.len() as i64, unique.len() as i64, added as i64],
+                params![now, submitted as i64, unique.len() as i64, added as i64],
             )
             .map_err(|error| error.to_string())?;
-        Ok(added)
+        Ok(CatalogImport {
+            submitted,
+            unique: unique.len(),
+            added,
+            updated,
+        })
     }
 
     pub fn catalog_count(&self) -> Result<i64, String> {
@@ -1970,6 +2029,81 @@ mod tests {
                 .iter()
                 .any(|name| name.starts_with(&format!("database-v1-to-v{CURRENT_SCHEMA_VERSION}-"))),
             "{backups:?}"
+        );
+        let _ = std::fs::remove_dir_all(&app_dir);
+    }
+
+    #[test]
+    fn catalog_item_import_updates_existing_rows() {
+        let app_dir = temp_dir("catalog-items");
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
+
+        let first = db
+            .kb_import_catalog_items(&[
+                crate::catalog::CatalogItem {
+                    name: "Моп 40см".into(),
+                    code_1c: Some("00012".into()),
+                    unit: Some("шт".into()),
+                    account: Some("10.01".into()),
+                },
+                crate::catalog::CatalogItem {
+                    name: "Моп 40см".into(),
+                    code_1c: None,
+                    unit: None,
+                    account: None,
+                },
+                crate::catalog::CatalogItem {
+                    name: "Ведро 12л".into(),
+                    code_1c: None,
+                    unit: None,
+                    account: None,
+                },
+            ])
+            .expect("import");
+        assert_eq!(
+            first,
+            CatalogImport {
+                submitted: 3,
+                unique: 2,
+                added: 2,
+                updated: 0
+            }
+        );
+
+        let second = db
+            .kb_import_catalog_items(&[
+                crate::catalog::CatalogItem {
+                    name: "Моп 40см".into(),
+                    code_1c: Some("00099".into()),
+                    unit: Some("компл".into()),
+                    account: None,
+                },
+                crate::catalog::CatalogItem {
+                    name: "Перчатки х/б".into(),
+                    code_1c: None,
+                    unit: None,
+                    account: None,
+                },
+            ])
+            .expect("reimport");
+        assert_eq!(
+            second,
+            CatalogImport {
+                submitted: 2,
+                unique: 2,
+                added: 1,
+                updated: 1
+            }
+        );
+
+        let rows = db.search_catalog("Моп", 10).expect("search");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].code, "00099");
+        assert_eq!(rows[0].unit, "компл");
+        assert_eq!(rows[0].account, "10.01");
+        assert_eq!(
+            db.catalog_count().expect("count"),
+            (first.unique + second.added) as i64
         );
         let _ = std::fs::remove_dir_all(&app_dir);
     }

@@ -18,6 +18,7 @@ fn main() {
                 "autopilot_kb_teach",
                 "autopilot_kb_undo_teach",
                 "autopilot_kb_import_catalog",
+                "autopilot_kb_import_catalog_file",
                 "autopilot_run",
                 "autopilot_cancel",
                 "autopilot_pause",

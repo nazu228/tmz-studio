@@ -340,3 +340,32 @@ export async function kbUndoTeach(rawName: string, warehouse: string): Promise<v
 export async function kbImportCatalog(text: string): Promise<{ added: number; total: number }> {
   return invoke<{ added: number; total: number }>('autopilot_kb_import_catalog', { text })
 }
+
+export interface KbImportResult {
+  success: boolean
+  file: string
+  filename: string
+  submitted: number
+  unique: number
+  added: number
+  updated: number
+  total: number
+}
+
+/** Native file picker restricted to materials-base files. */
+export async function pickCatalogFile(): Promise<string | null> {
+  if (!inTauri) return null
+  const { open } = await import('@tauri-apps/plugin-dialog')
+  const picked = await open({
+    title: 'Файл базы материалов',
+    multiple: false,
+    filters: [
+      { name: 'База материалов', extensions: ['txt', 'csv', 'xls', 'xlsx', 'xlsm', 'ods', 'xlsb'] },
+    ],
+  })
+  return typeof picked === 'string' ? picked : null
+}
+
+export async function kbImportCatalogFile(path: string): Promise<KbImportResult> {
+  return invoke<KbImportResult>('autopilot_kb_import_catalog_file', { path })
+}

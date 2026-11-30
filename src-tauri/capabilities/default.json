@@ -32,6 +32,7 @@
     "allow-autopilot-kb-teach",
     "allow-autopilot-kb-undo-teach",
     "allow-autopilot-kb-import-catalog",
+    "allow-autopilot-kb-import-catalog-file",
     "allow-autopilot-run",
     "allow-autopilot-cancel",
     "allow-autopilot-pause",

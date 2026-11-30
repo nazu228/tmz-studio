@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
-use chrysaor_core::{config, db, molodezhka, policy};
+use chrysaor_core::{catalog, config, db, molodezhka, policy};
 use chrysaor_uia::engine::{self, ControlFlag, EngineError};
 use chrysaor_uia::progress::{expected_digest, FileJournal, Progress, ProgressSink};
 use chrysaor_uia::uia_driver::UiaScreen;
@@ -559,6 +559,39 @@ pub async fn autopilot_kb_import_catalog(text: String) -> Result<Value, String> 
         let added = database.kb_import_catalog(&names)?;
         let total = database.catalog_count()?;
         Ok(json!({ "added": added, "total": total }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Load a materials base from a file: a plain `.txt`/`.csv` list (one name
+/// per line) or an Excel/ODS sheet with recognized Код/Наименование/
+/// Единица/Счет headers. New names are added; existing names refresh their
+/// code/unit/account without touching the rest of the catalog.
+#[tauri::command]
+pub async fn autopilot_kb_import_catalog_file(path: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_dir = config::app_data_dir()?;
+        let file = std::path::PathBuf::from(&path);
+        let items = catalog::read_catalog_file(&file)?;
+        let filename = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let database = db::Db::open(&app_dir, &app_dir.join("samples"))?;
+        let import = database.kb_import_catalog_items(&items)?;
+        let total = database.catalog_count()?;
+        Ok(json!({
+            "success": true,
+            "file": path,
+            "filename": filename,
+            "submitted": import.submitted,
+            "unique": import.unique,
+            "added": import.added,
+            "updated": import.updated,
+            "total": total,
+        }))
     })
     .await
     .map_err(|error| error.to_string())?

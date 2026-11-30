@@ -5,6 +5,7 @@
 //! (tests/parity) locks down against the legacy server and golden fixtures.
 
 pub mod appearance;
+pub mod catalog;
 pub mod config;
 pub mod db;
 pub mod demo;

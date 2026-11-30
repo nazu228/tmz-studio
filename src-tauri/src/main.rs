@@ -49,6 +49,7 @@ fn main() {
             autopilot::autopilot_kb_teach,
             autopilot::autopilot_kb_undo_teach,
             autopilot::autopilot_kb_import_catalog,
+            autopilot::autopilot_kb_import_catalog_file,
             autopilot::autopilot_run,
             autopilot::autopilot_cancel,
             autopilot::autopilot_pause,

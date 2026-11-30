@@ -15,6 +15,7 @@ import {
   kbCatalog,
   kbHouseGroups,
   kbImportCatalog,
+  kbImportCatalogFile,
   kbImportHouseGroups,
   kbMaterials,
   kbSetHouseGroup,
@@ -43,6 +44,7 @@ import {
   onProgress,
   openConsoleWindow,
   parseReport,
+  pickCatalogFile,
   pickReportFile,
   reopenReport,
   runAutopilot,
@@ -441,6 +443,23 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
       setCatalogImportText('')
       loadKbCatalog(kbCatalogQuery)
       setKbNotice(`Добавлено: ${result.added}. Всего в справочнике: ${result.total}.`)
+    } catch (error) {
+      setKbNotice(String(error))
+    } finally {
+      setKbBusy(false)
+    }
+  }
+
+  const importCatalogFile = async () => {
+    const path = await pickCatalogFile()
+    if (!path) return
+    setKbBusy(true)
+    try {
+      const result = await kbImportCatalogFile(path)
+      loadKbCatalog(kbCatalogQuery)
+      setKbNotice(
+        `Файл «${result.filename}»: позиций ${result.submitted}, новых ${result.added}, обновлено ${result.updated}. Всего: ${result.total}.`,
+      )
     } catch (error) {
       setKbNotice(String(error))
     } finally {
@@ -1262,6 +1281,18 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                       </tbody>
                     </table>
                   )}
+                  <div className="ap-kb-file-row">
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-mini"
+                      disabled={kbBusy}
+                      onClick={() => void importCatalogFile()}
+                      title="Текстовый список или Excel с колонками Код / Наименование / Единица / Счет"
+                    >
+                      📂 Загрузить файл базы
+                    </button>
+                    <span className="ap-kb-hint">.txt / .csv список или Excel с колонками код-наименование</span>
+                  </div>
                   <textarea
                     className="ap-kb-textarea"
                     placeholder="Добавить номенклатуру в справочник, по одной в строке"
