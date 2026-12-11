@@ -97,6 +97,8 @@ export interface AutopilotJob {
 }
 
 export interface AutopilotVerifyCheck {
+  /** Machine key (e.g. `row.3.name`); the human label is in `field`. */
+  key?: string
   field?: string
   expected?: unknown
   actual?: unknown
@@ -164,9 +166,40 @@ export async function validateReport(
   return invoke('autopilot_validate', { report })
 }
 
-/** Reopen a saved report copy without the original file. */
-export async function reopenReport(reportId: string, department: string): Promise<AutopilotQueue> {
-  return invoke<AutopilotQueue>('autopilot_reopen', { reportId, department })
+/** Reopen a saved report copy without the original file. The current profile
+ *  warehouse re-keys the parse; an empty value keeps the stored one. */
+export async function reopenReport(
+  reportId: string,
+  department: string,
+  warehouse?: string,
+): Promise<AutopilotQueue> {
+  return invoke<AutopilotQueue>('autopilot_reopen', { reportId, department, warehouse })
+}
+
+export interface SavedDocReport {
+  success: boolean
+  ready: boolean
+  doc_key: string
+  digest: string
+  journal: string
+}
+
+/** Persist the operator's confirmed edits of one queue document. The
+ *  backend validates the document with the engine's own gate, stores it as
+ *  a per-document override (it survives a reopen) and returns the re-keyed
+ *  journal path for a clean resume. */
+export async function saveDocReport(
+  reportId: string,
+  report: unknown,
+): Promise<SavedDocReport> {
+  return invoke<SavedDocReport>('autopilot_save_doc', { reportId, report })
+}
+
+/** Forget the crash-recovery journal of one document (the operator closed the
+ *  draft and wants a fresh start). Only app-data journal files are touched. */
+export async function resetJournal(journal: string): Promise<void> {
+  if (!journal) return
+  await invoke('autopilot_reset_journal', { journal })
 }
 
 /** Persist or clear a manual completion mark. */

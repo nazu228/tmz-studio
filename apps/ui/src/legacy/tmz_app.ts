@@ -549,10 +549,10 @@ export class TMZApp {
 
     const org = this.config ? this.config.organizations[orgKey] : null
     if (org) {
-      if (this.brandTitle) this.brandTitle.innerHTML = `TMZ STUDIO <span style="font-weight:600; font-size:13px; color:#38BDF8;">(${org.short_name})</span> <span class="version-badge">v${tmzEscapeHtml(this.config?.version ?? '')}</span>`
+      if (this.brandTitle) this.brandTitle.innerHTML = `TMZ STUDIO <span style="font-weight:600; font-size:13px; color:#38BDF8;">(${tmzEscapeHtml(org.short_name)})</span> <span class="version-badge">v${tmzEscapeHtml(this.config?.version ?? '')}</span>`
       if (this.heroHeadline) this.heroHeadline.textContent = `${org.name} — СПИСАНИЕ ТМЗ`
-      if (this.heroZoneBadge) this.heroZoneBadge.innerHTML = `<svg class="hero-marker-triangle" viewBox="0 0 6 6"><polygon points="0,0 6,0 3,6"/></svg> ${org.badge_zone}`
-      if (this.heroRespBadge) this.heroRespBadge.innerHTML = `<svg class="hero-marker-triangle" viewBox="0 0 6 6"><polygon points="0,0 6,0 3,6"/></svg> ОТВЕТСТВЕННЫЕ: ${org.responsible}`
+      if (this.heroZoneBadge) this.heroZoneBadge.innerHTML = `<svg class="hero-marker-triangle" viewBox="0 0 6 6"><polygon points="0,0 6,0 3,6"/></svg> ${tmzEscapeHtml(org.badge_zone)}`
+      if (this.heroRespBadge) this.heroRespBadge.innerHTML = `<svg class="hero-marker-triangle" viewBox="0 0 6 6"><polygon points="0,0 6,0 3,6"/></svg> ${tmzEscapeHtml('ОТВЕТСТВЕННЫЕ: ' + org.responsible)}`
 
       this.updateFilenamePreview()
 

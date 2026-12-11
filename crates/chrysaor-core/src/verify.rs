@@ -79,7 +79,10 @@ pub fn canonical_date(value: &Value) -> String {
 }
 
 fn parse_legacy_date(raw: &str, format: &str) -> Option<String> {
-    let parts: Vec<&str> = raw.split(['.', ':', ' ']).filter(|p| !p.is_empty()).collect();
+    let parts: Vec<&str> = raw
+        .split(['.', ':', ' '])
+        .filter(|p| !p.is_empty())
+        .collect();
     let (d, m, y, rest) = match parts.as_slice() {
         [d, m, y] => (d, m, y, None),
         [d, m, y, hh, mm] => (d, m, y, Some((*hh, *mm, "00"))),
@@ -94,13 +97,19 @@ fn parse_legacy_date(raw: &str, format: &str) -> Option<String> {
         return None;
     }
     let (hh, mm, ss) = match rest {
-        Some((hh, mm, ss)) => (hh.parse::<u32>().ok()?, mm.parse::<u32>().ok()?, ss.parse::<u32>().ok()?),
+        Some((hh, mm, ss)) => (
+            hh.parse::<u32>().ok()?,
+            mm.parse::<u32>().ok()?,
+            ss.parse::<u32>().ok()?,
+        ),
         None => (0, 0, 0),
     };
     if hh > 23 || mm > 59 || ss > 59 {
         return None;
     }
-    Some(format!("{year:04}-{month:02}-{day:02}T{hh:02}:{mm:02}:{ss:02}"))
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{hh:02}:{mm:02}:{ss:02}"
+    ))
 }
 
 /// Legacy `reference_equal`: full labels only, with the optional numeric
@@ -191,8 +200,7 @@ pub fn verify_document(
 ) -> Result<Value, String> {
     if automatic_item_fields.iter().any(|key| *key != "unit") {
         return Err(
-            "Обязательные поля номенклатуры, количества и счёта нельзя исключить из сверки"
-                .into(),
+            "Обязательные поля номенклатуры, количества и счёта нельзя исключить из сверки".into(),
         );
     }
     for key in empty_fields {
@@ -202,26 +210,27 @@ pub fn verify_document(
     }
 
     let mut checks: Vec<Value> = Vec::new();
-    let check = |checks: &mut Vec<Value>, label: &str, want: &Value, got: &Value, kind: Kind| {
-        let mut status = if got.is_null() { "unknown" } else { "mismatch" };
-        if !got.is_null() {
-            let equal = match kind {
-                Kind::Number => match (quantity(want), quantity(got)) {
-                    (Ok(left), Ok(right)) => Some(left == right),
-                    _ => None, // PolicyError keeps the mismatch status
-                },
-                Kind::Date => Some(canonical_date(want) == canonical_date(got)),
-                Kind::Reference => Some(reference_equal(got, want)),
-                Kind::Plain => Some(text_scalar(want) == text_scalar(got)),
-            };
-            if let Some(equal) = equal {
-                status = if equal { "ok" } else { "mismatch" };
+    let check =
+        |checks: &mut Vec<Value>, key: &str, label: &str, want: &Value, got: &Value, kind: Kind| {
+            let mut status = if got.is_null() { "unknown" } else { "mismatch" };
+            if !got.is_null() {
+                let equal = match kind {
+                    Kind::Number => match (quantity(want), quantity(got)) {
+                        (Ok(left), Ok(right)) => Some(left == right),
+                        _ => None, // PolicyError keeps the mismatch status
+                    },
+                    Kind::Date => Some(canonical_date(want) == canonical_date(got)),
+                    Kind::Reference => Some(reference_equal(got, want)),
+                    Kind::Plain => Some(text_scalar(want) == text_scalar(got)),
+                };
+                if let Some(equal) = equal {
+                    status = if equal { "ok" } else { "mismatch" };
+                }
             }
-        }
-        checks.push(json!({
-            "field": label, "expected": want, "actual": got, "status": status,
-        }));
-    };
+            checks.push(json!({
+                "key": key, "field": label, "expected": want, "actual": got, "status": status,
+            }));
+        };
 
     let expected_fields = expected
         .get("fields")
@@ -242,7 +251,7 @@ pub fn verify_document(
             Kind::Plain
         };
         let got = actual_fields.get(key).cloned().unwrap_or(Value::Null);
-        check(&mut checks, field_label(key), want, &got, kind);
+        check(&mut checks, key, field_label(key), want, &got, kind);
     }
 
     for key in empty_fields {
@@ -252,7 +261,7 @@ pub fn verify_document(
             "Номер (документ не записан)"
         };
         let got = actual_fields.get(*key).cloned().unwrap_or(Value::Null);
-        check(&mut checks, label, &json!(""), &got, Kind::Plain);
+        check(&mut checks, key, label, &json!(""), &got, Kind::Plain);
     }
 
     let expected_items = expected
@@ -269,6 +278,7 @@ pub fn verify_document(
     };
     check(
         &mut checks,
+        "rows.count",
         "Число строк",
         &Value::String(expected_items.len().to_string()),
         &got_rows_text,
@@ -289,6 +299,7 @@ pub fn verify_document(
             let want_value = want.get(key).cloned().unwrap_or(Value::Null);
             let got_value = got.get(key).cloned().unwrap_or(Value::Null);
             let full_label = format!("Строка {}: {}", index + 1, label);
+            let check_key = format!("row.{}.{}", index + 1, key);
             if automatic_item_fields.contains(&key) {
                 let status = if got_value.is_null() {
                     "unknown"
@@ -298,6 +309,7 @@ pub fn verify_document(
                     "ok"
                 };
                 checks.push(json!({
+                    "key": check_key,
                     "field": full_label,
                     "expected": "Автоматически из справочника 1С",
                     "actual": got_value, "status": status, "source": "1c",
@@ -310,7 +322,14 @@ pub fn verify_document(
                 } else {
                     Kind::Plain
                 };
-                check(&mut checks, &full_label, &want_value, &got_value, kind);
+                check(
+                    &mut checks,
+                    &check_key,
+                    &full_label,
+                    &want_value,
+                    &got_value,
+                    kind,
+                );
             }
         }
     }
@@ -350,10 +369,7 @@ mod tests {
 
     #[test]
     fn canonical_date_matches_python() {
-        assert_eq!(
-            canonical_date(&json!("24.11.2026")),
-            "2026-11-24T00:00:00"
-        );
+        assert_eq!(canonical_date(&json!("24.11.2026")), "2026-11-24T00:00:00");
         assert_eq!(
             canonical_date(&json!("30.11.2026 12:00:00")),
             "2026-11-30T12:00:00"
@@ -375,7 +391,10 @@ mod tests {
     #[test]
     fn cell_names_decode_legacy_way() {
         let (label, value) = cell_from_name("10.01 Счет учета");
-        assert_eq!((label.as_deref(), value.as_str()), (Some("account"), "10.01"));
+        assert_eq!(
+            (label.as_deref(), value.as_str()),
+            (Some("account"), "10.01")
+        );
         let (label, _) = cell_from_name("1 N");
         assert_eq!(label.as_deref(), Some("index"));
         let (label, value) = cell_from_name("шт ");
@@ -427,5 +446,36 @@ mod tests {
         };
         assert_eq!(by_field("Дата")["status"], "mismatch");
         assert_eq!(by_field("Склад")["status"], "unknown");
+    }
+
+    /// Regression (v1.4.4 dead «Запомнить» button): the checks table gates the
+    /// teach button on a machine key `row.N.name`, but the checks only carried
+    /// the human label «Строка N: Номенклатура», so the button could never
+    /// render. Every check now carries its machine key alongside the label.
+    #[test]
+    fn checks_carry_machine_keys_for_the_teach_button() {
+        let expected = json!({
+            "fields": {"date": "30.11.2026 12:00:00"},
+            "items": [{"name": "Леска", "qty": "1", "unit": "шт", "account": "10.01"}],
+        });
+        let actual = json!({
+            "fields": {"date": "30.11.2026 12:00:00"},
+            "items": [{"name": "Другая леска", "qty": "1", "unit": "шт", "account": "10.01"}],
+        });
+        let report = verify_document(&expected, &actual, &["unit"], &[]).unwrap();
+        let checks = report["checks"].as_array().unwrap();
+        let by_key = |key: &str| {
+            checks
+                .iter()
+                .find(|entry| entry["key"].as_str() == Some(key))
+                .cloned()
+                .unwrap_or_else(|| panic!("check key {key} missing: {checks:?}"))
+        };
+        assert_eq!(by_key("rows.count")["field"], "Число строк");
+        assert_eq!(by_key("row.1.name")["field"], "Строка 1: Номенклатура");
+        assert_eq!(by_key("row.1.name")["status"], "mismatch");
+        assert_eq!(by_key("row.1.qty")["status"], "ok");
+        assert_eq!(by_key("row.1.unit")["status"], "ok");
+        assert_eq!(by_key("row.1.account")["field"], "Строка 1: Счёт учёта");
     }
 }

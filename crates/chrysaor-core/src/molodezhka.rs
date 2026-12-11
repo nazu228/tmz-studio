@@ -6,7 +6,7 @@
 //! Every output document is checked by the SAME [`crate::policy::document_issues`]
 //! rules the screen engine enforces before input.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use calamine::{open_workbook_auto, Data, Reader};
@@ -70,24 +70,114 @@ pub const DEFAULT_EXPENSE_ARTICLES: &[(&str, &str)] = &[
 ];
 
 pub const DEFAULT_HOUSES: &[(&str, &str, &str, &str)] = &[
-    ("D01", "ул. Демо-дом, д.1", "МКД Демо-дом 1, Жильцы", "Демо-дом 1"),
-    ("D02", "ул. Демо-дом, д.2", "МКД Демо-дом 2, Жильцы", "Демо-дом 2"),
-    ("D03", "ул. Демо-дом, д.3", "МКД Демо-дом 3, Жильцы", "Демо-дом 3"),
-    ("D04", "ул. Демо-дом, д.4", "МКД Демо-дом 4, Жильцы", "Демо-дом 4"),
-    ("D05", "ул. Демо-дом, д.5", "МКД Демо-дом 5, Жильцы", "Демо-дом 5"),
-    ("D06", "ул. Демо-дом, д.6", "МКД Демо-дом 6, Жильцы", "Демо-дом 6"),
-    ("D07", "ул. Демо-дом, д.7", "МКД Демо-дом 7, Жильцы", "Демо-дом 7"),
-    ("D08", "ул. Демо-дом, д.8", "МКД Демо-дом 8, Жильцы", "Демо-дом 8"),
-    ("D09", "ул. Демо-дом, д.9", "МКД Демо-дом 9, Жильцы", "Демо-дом 9"),
-    ("D10", "ул. Демо-дом, д.10", "МКД Демо-дом 10, Жильцы", "Демо-дом 10"),
-    ("D11", "ул. Демо-дом, д.11", "МКД Демо-дом 11, Жильцы", "Демо-дом 11"),
-    ("D12", "ул. Демо-дом, д.12", "МКД Демо-дом 12, Жильцы", "Демо-дом 12"),
-    ("D13", "ул. Демо-дом, д.13", "МКД Демо-дом 13, Жильцы", "Демо-дом 13"),
-    ("D14", "ул. Демо-дом, д.14", "МКД Демо-дом 14, Жильцы", "Демо-дом 14"),
-    ("D15", "ул. Демо-дом, д.15", "МКД Демо-дом 15, Жильцы", "Демо-дом 15"),
-    ("D16", "ул. Демо-дом, д.16", "МКД Демо-дом 16, Жильцы", "Демо-дом 16"),
-    ("D17", "ул. Демо-дом, д.17", "МКД Демо-дом 17, Жильцы", "Демо-дом 17"),
-    ("D18", "ул. Демо-дом, д.18", "МКД Демо-дом 18, Жильцы", "Демо-дом 18"),
+    (
+        "D01",
+        "ул. Демо-дом, д.1",
+        "МКД Демо-дом 1, Жильцы",
+        "Демо-дом 1",
+    ),
+    (
+        "D02",
+        "ул. Демо-дом, д.2",
+        "МКД Демо-дом 2, Жильцы",
+        "Демо-дом 2",
+    ),
+    (
+        "D03",
+        "ул. Демо-дом, д.3",
+        "МКД Демо-дом 3, Жильцы",
+        "Демо-дом 3",
+    ),
+    (
+        "D04",
+        "ул. Демо-дом, д.4",
+        "МКД Демо-дом 4, Жильцы",
+        "Демо-дом 4",
+    ),
+    (
+        "D05",
+        "ул. Демо-дом, д.5",
+        "МКД Демо-дом 5, Жильцы",
+        "Демо-дом 5",
+    ),
+    (
+        "D06",
+        "ул. Демо-дом, д.6",
+        "МКД Демо-дом 6, Жильцы",
+        "Демо-дом 6",
+    ),
+    (
+        "D07",
+        "ул. Демо-дом, д.7",
+        "МКД Демо-дом 7, Жильцы",
+        "Демо-дом 7",
+    ),
+    (
+        "D08",
+        "ул. Демо-дом, д.8",
+        "МКД Демо-дом 8, Жильцы",
+        "Демо-дом 8",
+    ),
+    (
+        "D09",
+        "ул. Демо-дом, д.9",
+        "МКД Демо-дом 9, Жильцы",
+        "Демо-дом 9",
+    ),
+    (
+        "D10",
+        "ул. Демо-дом, д.10",
+        "МКД Демо-дом 10, Жильцы",
+        "Демо-дом 10",
+    ),
+    (
+        "D11",
+        "ул. Демо-дом, д.11",
+        "МКД Демо-дом 11, Жильцы",
+        "Демо-дом 11",
+    ),
+    (
+        "D12",
+        "ул. Демо-дом, д.12",
+        "МКД Демо-дом 12, Жильцы",
+        "Демо-дом 12",
+    ),
+    (
+        "D13",
+        "ул. Демо-дом, д.13",
+        "МКД Демо-дом 13, Жильцы",
+        "Демо-дом 13",
+    ),
+    (
+        "D14",
+        "ул. Демо-дом, д.14",
+        "МКД Демо-дом 14, Жильцы",
+        "Демо-дом 14",
+    ),
+    (
+        "D15",
+        "ул. Демо-дом, д.15",
+        "МКД Демо-дом 15, Жильцы",
+        "Демо-дом 15",
+    ),
+    (
+        "D16",
+        "ул. Демо-дом, д.16",
+        "МКД Демо-дом 16, Жильцы",
+        "Демо-дом 16",
+    ),
+    (
+        "D17",
+        "ул. Демо-дом, д.17",
+        "МКД Демо-дом 17, Жильцы",
+        "Демо-дом 17",
+    ),
+    (
+        "D18",
+        "ул. Демо-дом, д.18",
+        "МКД Демо-дом 18, Жильцы",
+        "Демо-дом 18",
+    ),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -266,9 +356,7 @@ pub fn extract_report_date(filepath: &str, period: &str) -> Result<String, Strin
         .map(|found| found.as_str().to_string())
         .collect();
     if years.is_empty() {
-        return Err(
-            "Не определён год отчёта. Проверьте период на листе или имя файла.".into(),
-        );
+        return Err("Не определён год отчёта. Проверьте период на листе или имя файла.".into());
     }
     let mut matches: Vec<(&str, &str)> = Vec::new();
     for (key, day_month) in months {
@@ -320,7 +408,11 @@ fn cell_text(data: &Data, xls_mode: bool) -> String {
         }
         Data::Int(value) => value.to_string(),
         Data::Bool(value) => {
-            if *value { "True".into() } else { "False".into() }
+            if *value {
+                "True".into()
+            } else {
+                "False".into()
+            }
         }
         Data::DateTime(value) => value
             .as_datetime()
@@ -332,7 +424,11 @@ fn cell_text(data: &Data, xls_mode: bool) -> String {
 }
 
 fn normalized_key(value: &str) -> String {
-    value.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 fn py_round(value: f64) -> f64 {
@@ -394,7 +490,15 @@ pub fn parse_file(
     let known_houses = db.kb_known_houses()?;
     let house_group_rules = db.kb_house_group_rules()?;
     let catalog_1c = db.kb_catalog_1c()?;
-    let catalog_set: HashSet<&str> = catalog_1c.iter().map(String::as_str).collect();
+    // Case-insensitive exact match: a report exported with a different case
+    // ("ЛЕСКА 3,0ММ") confirms against the catalog's canonical spelling,
+    // which is the name that must land in 1C.
+    let mut catalog_fold: HashMap<String, &str> = HashMap::new();
+    for name in catalog_1c.iter() {
+        catalog_fold
+            .entry(name.to_lowercase())
+            .or_insert(name.as_str());
+    }
     let article_keys: Vec<String> = known_articles.keys().cloned().collect();
     let date_filepath = original_filename.unwrap_or(filepath).to_string();
 
@@ -475,10 +579,26 @@ pub fn parse_file(
         let mut current_items: Vec<RawItem> = Vec::new();
         for row in 0..rows {
             let c0 = cell(row, 0).trim().to_string();
-            let c1 = if cols > 1 { cell(row, 1).trim().to_string() } else { String::new() };
-            let c2 = if cols > 2 { cell(row, 2).trim().to_string() } else { String::new() };
-            let c3 = if cols > 3 { cell(row, 3).trim().to_string() } else { String::new() };
-            let c5 = if cols > 5 { cell(row, 5).trim().to_string() } else { String::new() };
+            let c1 = if cols > 1 {
+                cell(row, 1).trim().to_string()
+            } else {
+                String::new()
+            };
+            let c2 = if cols > 2 {
+                cell(row, 2).trim().to_string()
+            } else {
+                String::new()
+            };
+            let c3 = if cols > 3 {
+                cell(row, 3).trim().to_string()
+            } else {
+                String::new()
+            };
+            let c5 = if cols > 5 {
+                cell(row, 5).trim().to_string()
+            } else {
+                String::new()
+            };
 
             let generic = ["содержание", "ремонт", "установка", "обслуживание"];
             let extended = [
@@ -493,11 +613,11 @@ pub fn parse_file(
             let mut cat_candidate = String::new();
             if !c1.is_empty() && extended.iter().any(|word| c1.to_lowercase().contains(word)) {
                 cat_candidate = c1.clone();
-            } else if !c0.is_empty() && generic.iter().any(|word| c0.to_lowercase().contains(word)) {
+            } else if !c0.is_empty() && generic.iter().any(|word| c0.to_lowercase().contains(word))
+            {
                 cat_candidate = c0.clone();
             }
-            if !cat_candidate.is_empty()
-                && current_title.as_deref() != Some(cat_candidate.as_str())
+            if !cat_candidate.is_empty() && current_title.as_deref() != Some(cat_candidate.as_str())
             {
                 if let Some(title) = current_title.take() {
                     if !current_items.is_empty() {
@@ -514,19 +634,24 @@ pub fn parse_file(
                 continue;
             }
             let lower = c2.to_lowercase();
-            if ["материалы", "составил", "подпись", "директор", "расходы", "итого", "всего"]
-                .iter()
-                .any(|word| lower.contains(word))
+            if [
+                "материалы",
+                "составил",
+                "подпись",
+                "директор",
+                "расходы",
+                "итого",
+                "всего",
+            ]
+            .iter()
+            .any(|word| lower.contains(word))
             {
                 continue;
             }
             if c0.parse::<f64>().is_err() {
                 continue;
             }
-            let qty_clean = c5
-                .replace(' ', "")
-                .replace('\u{a0}', "")
-                .replace(',', ".");
+            let qty_clean = c5.replace(' ', "").replace('\u{a0}', "").replace(',', ".");
             let qty = qty_clean
                 .parse::<f64>()
                 .ok()
@@ -552,10 +677,13 @@ pub fn parse_file(
         for section in sections {
             let section_lower = normalized_key(&section.title);
             let mut article = known_articles.get(&section_lower).cloned();
-            let mut article_status = if article.is_some() { "confirmed" } else { "unknown" };
+            let mut article_status = if article.is_some() {
+                "confirmed"
+            } else {
+                "unknown"
+            };
             if article.is_none() {
-                let matches =
-                    difflib::get_close_matches(&section_lower, &article_keys, 1, 0.6);
+                let matches = difflib::get_close_matches(&section_lower, &article_keys, 1, 0.6);
                 if let Some(found) = matches.first() {
                     article = known_articles.get(found).cloned();
                     article_status = "fuzzy";
@@ -576,22 +704,14 @@ pub fn parse_file(
                 }) = learned
                 {
                     (nomenclature, "learned", 1.0, Vec::new())
-                } else if catalog_set.contains(raw.raw_name.as_str()) {
-                    (raw.raw_name.clone(), "exact_1c", 1.0, Vec::new())
+                } else if let Some(catalog_name) = catalog_fold.get(&raw.raw_name.to_lowercase()) {
+                    ((*catalog_name).to_string(), "exact_1c", 1.0, Vec::new())
                 } else {
-                    let matches =
-                        difflib::get_close_matches(&raw.raw_name, &catalog_1c, 3, 0.45);
+                    let matches = difflib::get_close_matches(&raw.raw_name, &catalog_1c, 3, 0.45);
                     if let Some(first) = matches.first() {
-                        let score = difflib::ratio(
-                            &raw.raw_name.to_lowercase(),
-                            &first.to_lowercase(),
-                        );
-                        (
-                            first.clone(),
-                            "fuzzy",
-                            round2(score),
-                            matches.clone(),
-                        )
+                        let score =
+                            difflib::ratio(&raw.raw_name.to_lowercase(), &first.to_lowercase());
+                        (first.clone(), "fuzzy", round2(score), matches.clone())
                     } else {
                         (raw.raw_name.clone(), "unknown", 0.0, Vec::new())
                     }
@@ -634,10 +754,7 @@ pub fn parse_file(
                 doc_index: doc_counter,
                 source_document_key: (
                     sheet_name.clone(),
-                    processed
-                        .first()
-                        .map(|item| item.source_row)
-                        .unwrap_or(0),
+                    processed.first().map(|item| item.source_row).unwrap_or(0),
                 ),
                 source_house_key: sheet_name.clone(),
                 doc_date,
@@ -659,8 +776,7 @@ pub fn parse_file(
                 status: "ready".into(),
                 issues: Vec::new(),
                 known_articles: {
-                    let mut values: Vec<String> =
-                        known_articles.values().cloned().collect();
+                    let mut values: Vec<String> = known_articles.values().cloned().collect();
                     values.sort();
                     values.dedup();
                     values
@@ -668,7 +784,12 @@ pub fn parse_file(
             };
             doc.issues = document_issues(&doc.to_json());
             doc.needs_review = !doc.issues.is_empty();
-            doc.status = if doc.needs_review { "attention" } else { "ready" }.into();
+            doc.status = if doc.needs_review {
+                "attention"
+            } else {
+                "ready"
+            }
+            .into();
             documents.push(doc.clone());
             sheet_docs.push(doc);
             doc_counter += 1;
@@ -781,11 +902,8 @@ mod tests {
         let file = folder.join("Отчет за октябрь 2026.xlsx");
         write_report(&file);
         let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
-        db.kb_import_catalog(&[
-            "Леска 3,0мм".into(),
-            "Перчатки х/б".into(),
-        ])
-        .expect("catalog");
+        db.kb_import_catalog(&["Леска 3,0мм".into(), "Перчатки х/б".into()])
+            .expect("catalog");
 
         let report = parse_file(&db, file.to_str().unwrap(), "Основной", None).expect("parse");
         assert_eq!(report.total_houses, 1);
@@ -820,7 +938,10 @@ mod tests {
         assert_eq!(doc.items[1].status, "unknown");
         assert_eq!(doc.items[1].matched_1c, "Неизвестный материал");
         assert_eq!(doc.items[1].qty, Some(1.5));
-        assert_eq!(doc.tsv_buffer, "Леска 3,0мм\t2\t10.01\nНеизвестный материал\t1,5\t10.01");
+        assert_eq!(
+            doc.tsv_buffer,
+            "Леска 3,0мм\t2\t10.01\nНеизвестный материал\t1,5\t10.01"
+        );
         assert!(doc.needs_review);
         assert_eq!(doc.status, "attention");
         assert!(doc
@@ -830,6 +951,116 @@ mod tests {
         assert_eq!(report.materials_audit.len(), 2);
         assert_eq!(report.materials_audit[0].raw_name, "Леска 3,0мм");
         assert_eq!(report.to_json()["total_docs"], 1);
+
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Regression (v1.4.4 case lock): a report exported in a different case
+    /// confirmed nothing — `exact_1c` required a byte-identical catalog name,
+    /// so every position fell to fuzzy and the document locked as «внимание».
+    /// The exact match is case-insensitive now and fills the catalog's own
+    /// spelling into 1C.
+    #[test]
+    fn exact_catalog_match_is_case_insensitive_and_uses_catalog_spelling() {
+        let folder = temp_dir("parse-case");
+        let app_dir = folder.join("app");
+        let file = folder.join("Отчет за октябрь 2026.xlsx");
+        {
+            let mut workbook = Workbook::new();
+            let sheet = workbook.add_worksheet();
+            sheet.set_name("D01").expect("sheet name");
+            sheet
+                .write_string(0, 0, "Наименование МКД: ул. Демо-дом, д.1")
+                .expect("house");
+            sheet.write_string(1, 0, "за октябрь 2026").expect("period");
+            sheet
+                .write_string(3, 1, "Косметический ремонт МОП")
+                .expect("section");
+            sheet.write_number(4, 0, 1.0).expect("row");
+            sheet.write_string(4, 2, "ЛЕСКА 3,0ММ").expect("name");
+            sheet.write_string(4, 3, "шт").expect("unit");
+            sheet.write_number(4, 5, 2.0).expect("qty");
+            workbook.save(&file).expect("save report");
+        }
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
+        db.kb_import_catalog(&["Леска 3,0мм".into()])
+            .expect("catalog");
+
+        let report = parse_file(&db, file.to_str().unwrap(), "Основной", None).expect("parse");
+        let doc = &report.documents[0];
+        assert_eq!(doc.items[0].status, "exact_1c");
+        assert_eq!(doc.items[0].matched_1c, "Леска 3,0мм");
+        assert!(
+            !doc.issues
+                .iter()
+                .any(|issue| issue.code == "material_unconfirmed"),
+            "case variant must not need manual confirmation: {:?}",
+            doc.issues
+        );
+
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Full operator loop: parse → «внимание» (unknown position) → the
+    /// operator's confirmed payload passes the engine gate → stored as a
+    /// document override → a reopen of the same report applies the override
+    /// (with the CURRENT profile fields) and the document is ready without
+    /// re-editing. In v1.4.4 every step after the first silently failed.
+    #[test]
+    fn operator_confirmation_survives_a_reopen() {
+        let folder = temp_dir("override-loop");
+        let app_dir = folder.join("app");
+        let file = folder.join("Отчет за октябрь 2026.xlsx");
+        write_report(&file);
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
+        db.kb_import_catalog(&["Леска 3,0мм".into()])
+            .expect("catalog");
+
+        let report = parse_file(&db, file.to_str().unwrap(), "Основной", None).expect("parse");
+        let parsed = &report.documents[0];
+        assert_eq!(parsed.status, "attention");
+
+        // The payload saveEdit sends after the operator fixed the position:
+        // document flags confirmed together with the edited fields.
+        let mut confirmed = parsed.to_json();
+        confirmed["department_1c"] = json!("Участок 1");
+        confirmed["status"] = json!("confirmed");
+        confirmed["needs_review"] = json!(false);
+        confirmed["expense_article_status"] = json!("confirmed");
+        confirmed["items"] = json!([
+            {"status": "confirmed", "raw_name": "Леска 3,0мм",
+             "matched_1c": "Леска 3,0мм", "qty": "2", "unit": "шт"},
+            {"status": "confirmed", "raw_name": "Неизвестный материал",
+             "matched_1c": "Кран 1-1/4\" РВ-РВ", "qty": "1", "unit": "шт"},
+        ]);
+        crate::policy::ExpectedDocument::from_report(&confirmed)
+            .expect("operator payload is ready");
+
+        // Persisted by autopilot_save_doc under house + raw section (stable
+        // against the article edit), re-applied by build_queue on a reopen;
+        // the current profile fields override the stored copy.
+        let key = format!("{}|{}", parsed.house_name, parsed.raw_section);
+        let serialized = serde_json::to_string(&confirmed).expect("serialize");
+        db.set_doc_override("sha-отчет", &key, &serialized)
+            .expect("override");
+        let saved = db.doc_overrides("sha-отчет").expect("overrides");
+        let mut applied: Value =
+            serde_json::from_str(saved.get(&key).expect("saved key")).expect("json");
+        applied["department_1c"] = json!("Участок 2");
+        crate::policy::ExpectedDocument::from_report(&applied).expect("override survives a reopen");
+        assert!(crate::policy::document_issues(&applied).is_empty());
+        assert_eq!(applied["department_1c"], json!("Участок 2"));
+        // The operator changed the article (see the payload above); the
+        // override key derives from the raw section, so the lookup on reopen
+        // must still hit even though the article differs from the parse.
+        assert_eq!(
+            key,
+            format!(
+                "{}|{}",
+                applied["house_name"].as_str().unwrap(),
+                applied["raw_section"].as_str().unwrap()
+            )
+        );
 
         let _ = std::fs::remove_dir_all(&folder);
     }

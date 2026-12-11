@@ -244,7 +244,42 @@ CREATE TABLE IF NOT EXISTS autopilot_jobs (
 );
 "#;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 3;
+/// Schema 4: case-folded catalog search column (`kb_1c_catalog.name_fold`,
+/// backfilled in Rust because SQLite `lower()` folds ASCII only) and
+/// persisted queue-document overrides so the operator's confirmed edits
+/// survive a reopen of the same report. The column itself is added by
+/// [`ensure_name_fold`] (idempotent — a rewound `user_version` re-runs the
+/// migration on an already-upgraded file).
+const V4_SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS autopilot_doc_overrides (
+    report_id TEXT NOT NULL,
+    doc_key TEXT NOT NULL,
+    report_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (report_id, doc_key)
+);
+"#;
+
+/// Add `kb_1c_catalog.name_fold` unless it already exists.
+fn ensure_name_fold(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    let has_column: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('kb_1c_catalog')
+             WHERE name = 'name_fold'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if has_column == 0 {
+        tx.execute_batch(
+            "ALTER TABLE kb_1c_catalog ADD COLUMN name_fold TEXT NOT NULL DEFAULT '';",
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+pub const CURRENT_SCHEMA_VERSION: i64 = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacyImport {
@@ -331,9 +366,20 @@ fn newer_schema_error(version: i64) -> String {
     )
 }
 
+/// Escape LIKE wildcards so a query's `%` and `_` stay literal characters.
+fn escape_like(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
 fn copy_sqlite(source: &Path, target: &Path) -> Result<(), String> {
     if target.exists() {
-        return Err(format!("backup target already exists: {}", target.display()));
+        return Err(format!(
+            "backup target already exists: {}",
+            target.display()
+        ));
     }
     let conn = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|error| error.to_string())?;
@@ -487,12 +533,7 @@ impl Db {
         Ok(db)
     }
 
-    fn initialize(
-        &self,
-        app_dir: &Path,
-        samples_dir: &Path,
-        existed: bool,
-    ) -> Result<(), String> {
+    fn initialize(&self, app_dir: &Path, samples_dir: &Path, existed: bool) -> Result<(), String> {
         let version: i64 = self
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -504,11 +545,12 @@ impl Db {
             if version < CURRENT_SCHEMA_VERSION {
                 let backup = self.backup_before_migration(app_dir, version)?;
                 if let Err(error) = self.migrate(version) {
-                    return Err(format!(
-                        "{error}. Резервная копия: {}",
-                        backup.display()
-                    ));
+                    return Err(format!("{error}. Резервная копия: {}", backup.display()));
                 }
+                // Schema 4 added `kb_1c_catalog.name_fold`; rows created
+                // before it need a Rust-side fold (SQLite `lower()` folds
+                // ASCII only).
+                self.backfill_name_fold()?;
                 println!(
                     "database migrated from schema {version} to {CURRENT_SCHEMA_VERSION}; backup: {}",
                     backup.display()
@@ -537,18 +579,25 @@ impl Db {
                     .map_err(|error| error.to_string())?;
                 tx.execute_batch(AUTOPILOT_SCHEMA_SQL)
                     .map_err(|error| error.to_string())?;
+                tx.execute_batch(V4_SCHEMA_SQL)
+                    .map_err(|error| error.to_string())?;
+                ensure_name_fold(&tx)?;
                 tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
                     .map_err(|error| error.to_string())?;
             }
-            1 => {
+            1 | 2 => {
                 tx.execute_batch(AUTOPILOT_SCHEMA_SQL)
                     .map_err(|error| error.to_string())?;
+                tx.execute_batch(V4_SCHEMA_SQL)
+                    .map_err(|error| error.to_string())?;
+                ensure_name_fold(&tx)?;
                 tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
                     .map_err(|error| error.to_string())?;
             }
-            2 => {
-                tx.execute_batch(AUTOPILOT_SCHEMA_SQL)
+            3 => {
+                tx.execute_batch(V4_SCHEMA_SQL)
                     .map_err(|error| error.to_string())?;
+                ensure_name_fold(&tx)?;
                 tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
                     .map_err(|error| error.to_string())?;
             }
@@ -583,6 +632,33 @@ impl Db {
             .execute("VACUUM INTO ?1", params![target.as_ref()])
             .map_err(|error| error.to_string())?;
         Ok(path)
+    }
+
+    /// Fold every catalog name that has no fold yet (`name_fold` arrived in
+    /// schema 4). Idempotent: a no-op on fresh and already-folded databases.
+    fn backfill_name_fold(&self) -> Result<(), String> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, name FROM kb_1c_catalog WHERE name_fold = ''")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|error| error.to_string())?;
+        let mut collected = Vec::new();
+        for row in rows {
+            collected.push(row.map_err(|error| error.to_string())?);
+        }
+        for (id, name) in collected {
+            self.conn
+                .execute(
+                    "UPDATE kb_1c_catalog SET name_fold = ?2 WHERE id = ?1",
+                    params![id, name.to_lowercase()],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 
     pub fn record_legacy_import(&self, source: &Path, bytes: u64) -> Result<(), String> {
@@ -742,6 +818,23 @@ impl Db {
         Ok(())
     }
 
+    /// Re-key a saved report under a corrected warehouse (the profile
+    /// warehouse passed on reopen). House-group and material rules are
+    /// warehouse-keyed, so the stored value must follow the actual parse.
+    pub fn update_saved_report_warehouse(
+        &self,
+        sha256: &str,
+        warehouse: &str,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE autopilot_reports SET warehouse = ?2 WHERE sha256 = ?1",
+                params![sha256, warehouse.trim()],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     pub fn saved_report(&self, sha256: &str) -> Result<Option<SavedReport>, String> {
         let mut stmt = self
             .conn
@@ -895,6 +988,73 @@ impl Db {
         let mut collected = Vec::new();
         for row in rows {
             collected.push(row.map_err(|error| error.to_string())?);
+        }
+        Ok(collected)
+    }
+
+    /// Close out job rows left `running` by a previous (crashed or closed)
+    /// application session. Only begun before the last two minutes are
+    /// touched, so a live run of another app instance (or a run started
+    /// between the sweep and the read) is never mislabelled.
+    pub fn cancel_stale_running_jobs(&self) -> Result<usize, String> {
+        let finished_at = chrono::Utc::now().to_rfc3339();
+        let cancelled = self
+            .conn
+            .execute(
+                "UPDATE autopilot_jobs
+                 SET status = 'cancelled', error = 'Прогон прерван (приложение закрыто)',
+                     finished_at = ?1
+                 WHERE status = 'running'
+                   AND julianday(started_at) < julianday('now', '-2 minutes')",
+                params![finished_at],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(cancelled)
+    }
+
+    /// Persist the operator-confirmed report of one queue document. The
+    /// override is applied when the same report is reopened, so inline edits
+    /// survive instead of silently reverting to the parsed file.
+    pub fn set_doc_override(
+        &self,
+        report_id: &str,
+        doc_key: &str,
+        report_json: &str,
+    ) -> Result<(), String> {
+        let now = chrono::Local::now()
+            .format("%Y-%m-%dT%H:%M:%S%.6f")
+            .to_string();
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO autopilot_doc_overrides
+                 (report_id, doc_key, report_json, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                params![report_id, doc_key, report_json, now],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    /// Saved document overrides for one report: `doc_key -> report JSON`.
+    pub fn doc_overrides(
+        &self,
+        report_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, String> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT doc_key, report_json FROM autopilot_doc_overrides
+                 WHERE report_id = ?1",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([report_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|error| error.to_string())?;
+        let mut collected = std::collections::BTreeMap::new();
+        for row in rows {
+            let (key, json) = row.map_err(|error| error.to_string())?;
+            collected.insert(key, json);
         }
         Ok(collected)
     }
@@ -1137,22 +1297,15 @@ impl Db {
         Ok(result)
     }
 
-    pub fn kb_house_group_rules(
-        &self,
-    ) -> Result<BTreeMap<(String, String), String>, String> {
+    pub fn kb_house_group_rules(&self) -> Result<BTreeMap<(String, String), String>, String> {
         let mut statement = self
             .conn
-            .prepare(
-                "SELECT warehouse_key, house_key, group_1c FROM kb_house_group_rules",
-            )
+            .prepare("SELECT warehouse_key, house_key, group_1c FROM kb_house_group_rules")
             .map_err(|error| error.to_string())?;
         let rows = statement
             .query_map([], |row| {
                 Ok((
-                    (
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                    ),
+                    (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
                     row.get::<_, String>(2)?,
                 ))
             })
@@ -1263,9 +1416,9 @@ impl Db {
                 .conn
                 .execute(
                     "INSERT OR IGNORE INTO kb_1c_catalog
-                        (name, code_1c, unit, account, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![name, item.code_1c, unit, account, now],
+                        (name, name_fold, code_1c, unit, account, updated_at)
+                     VALUES (?1, ?6, ?2, ?3, ?4, ?5)",
+                    params![name, item.code_1c, unit, account, now, name.to_lowercase()],
                 )
                 .map_err(|error| error.to_string())?;
             if inserted == 1 {
@@ -1317,16 +1470,19 @@ impl Db {
     }
 
     /// Catalog search for the knowledge-base section. Empty query returns the
-    /// full list (bounded by `limit`).
+    /// full list (bounded by `limit`). Matches are case-insensitive for
+    /// Cyrillic too (the fold column; SQLite `lower()` folds ASCII only) and
+    /// LIKE wildcards in the query are literal characters.
     pub fn search_catalog(&self, query: &str, limit: usize) -> Result<Vec<CatalogRow>, String> {
-        let pattern = format!("%{}%", query.trim());
+        let folded = query.trim().to_lowercase();
+        let pattern = format!("%{}%", escape_like(&folded));
         let limit = limit.clamp(1, 200) as i64;
         let mut statement = self
             .conn
             .prepare(
                 "SELECT name, COALESCE(code_1c, ''), COALESCE(unit, ''), COALESCE(account, '')
                  FROM kb_1c_catalog
-                 WHERE name LIKE ?1
+                 WHERE name_fold LIKE ?1 ESCAPE '\\'
                  ORDER BY name
                  LIMIT ?2",
             )
@@ -1514,7 +1670,11 @@ impl Db {
         Ok(())
     }
 
-    pub fn delete_material_mapping(&self, raw_name: &str, warehouse: &str) -> Result<usize, String> {
+    pub fn delete_material_mapping(
+        &self,
+        raw_name: &str,
+        warehouse: &str,
+    ) -> Result<usize, String> {
         self.conn
             .execute(
                 "DELETE FROM kb_nomenclature_mapping WHERE raw_name = ?1 AND warehouse = ?2",
@@ -1527,7 +1687,11 @@ impl Db {
 /// Same normalization as `molodezhka::normalized_key`: the house-group rule
 /// key must match the parser's lookup exactly.
 fn collapse_key(value: &str) -> String {
-    value.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 #[cfg(test)]
@@ -1604,9 +1768,7 @@ mod tests {
         let articles = db.kb_known_articles().expect("articles");
         assert_eq!(articles.len(), 13);
         assert_eq!(
-            articles
-                .get("косметический ремонт моп")
-                .map(String::as_str),
+            articles.get("косметический ремонт моп").map(String::as_str),
             Some("Косметический ремонт мест общего пользования")
         );
 
@@ -1638,8 +1800,16 @@ mod tests {
         let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
         std::env::remove_var("CHRYSAOR_REPORTS_HOME");
 
-        db.record_generation("gorod", "Ноябрь", "2026", "ф.xlsx", "C:\\out\\ф.xlsx", 3, 35.5)
-            .expect("record");
+        db.record_generation(
+            "gorod",
+            "Ноябрь",
+            "2026",
+            "ф.xlsx",
+            "C:\\out\\ф.xlsx",
+            3,
+            35.5,
+        )
+        .expect("record");
 
         let (timestamp, size_bytes, total_qty): (String, i64, f64) = db
             .conn
@@ -1670,8 +1840,16 @@ mod tests {
                 [],
             )
             .expect("custom catalog");
-        db.record_generation("gorod", "Август", "2026", "custom.xlsx", "C:\\out\\custom.xlsx", 1, 1.0)
-            .expect("history");
+        db.record_generation(
+            "gorod",
+            "Август",
+            "2026",
+            "custom.xlsx",
+            "C:\\out\\custom.xlsx",
+            1,
+            1.0,
+        )
+        .expect("history");
         drop(db);
 
         let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("reopen");
@@ -1686,7 +1864,9 @@ mod tests {
         assert_eq!(custom, 1);
         let history: i64 = db
             .conn
-            .query_row("SELECT COUNT(*) FROM generation_history", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM generation_history", [], |row| {
+                row.get(0)
+            })
             .expect("history");
         assert_eq!(history, 1);
         let after: i64 = db
@@ -1714,7 +1894,9 @@ mod tests {
         ] {
             let count: i64 = db
                 .conn
-                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
                 .expect(what);
             assert_eq!(count, 0, "{what} were reseeded");
         }
@@ -1934,7 +2116,10 @@ mod tests {
             opened_at: "2026-11-30T12:00:00+00:00".into(),
         };
         db.upsert_saved_report(&report).expect("save");
-        assert_eq!(db.saved_report("abc123").expect("get"), Some(report.clone()));
+        assert_eq!(
+            db.saved_report("abc123").expect("get"),
+            Some(report.clone())
+        );
         assert_eq!(db.saved_reports(10).expect("list"), vec![report]);
         assert!(db.manual_marks("abc123").expect("marks").is_empty());
         db.set_manual_mark("abc123", "Дом 1|Статья", true)
@@ -2123,12 +2308,8 @@ mod tests {
         assert!(db.catalog_count().expect("count") >= 1);
 
         assert_eq!(
-            db.add_house_group_names(&[
-                "Группа А".into(),
-                "Группа А".into(),
-                "Группа Б".into()
-            ])
-            .expect("names"),
+            db.add_house_group_names(&["Группа А".into(), "Группа А".into(), "Группа Б".into()])
+                .expect("names"),
             2
         );
         let names = db.house_group_catalog_names().expect("catalog names");
@@ -2147,9 +2328,7 @@ mod tests {
             .expect("rule row");
         assert_eq!(rule.warehouse_key, "молодежка");
         assert_eq!(rule.house_key, "ул. дубравная, д.13");
-        assert!(db
-            .set_house_group_rule("Молодежка", "дом", " ")
-            .is_err());
+        assert!(db.set_house_group_rule("Молодежка", "дом", " ").is_err());
 
         db.set_material_mapping("Леска", "Молодежка", "Леска 2,0мм", "шт", "10.01")
             .expect("teach");
@@ -2173,6 +2352,127 @@ mod tests {
             .kb_material_mapping("Леска", "Молодежка")
             .expect("mapping")
             .is_none());
+
+        let _ = std::fs::remove_dir_all(&app_dir);
+    }
+
+    /// Regression (v1.4.4 suggestion lock): SQLite `LIKE` folds ASCII case
+    /// only, so a lowercase Cyrillic query returned nothing and the operator
+    /// could not pick the exact name from the suggestions.
+    #[test]
+    fn catalog_search_is_case_insensitive_for_cyrillic() {
+        let app_dir = temp_dir("catalog-case");
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
+        db.kb_import_catalog(&["Перчатки х/б".into(), "Леска 3,0мм".into()])
+            .expect("import");
+
+        let rows = db.search_catalog("перчатки", 10).expect("search");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Перчатки х/б");
+
+        let rows = db.search_catalog("ЛЕСКА", 10).expect("search");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Леска 3,0мм");
+
+        let _ = std::fs::remove_dir_all(&app_dir);
+    }
+
+    /// LIKE wildcards in a query must stay literal: 1C names often contain
+    /// `_`, and a wildcard `_` silently matched wrong suggestions.
+    #[test]
+    fn catalog_search_escapes_like_wildcards() {
+        let app_dir = temp_dir("catalog-escape");
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
+        db.kb_import_catalog(&[
+            "Банкетка UD_Берта БМ-4".into(),
+            "Банкетка UD-Берта БМ-4".into(),
+        ])
+        .expect("import");
+
+        let rows = db.search_catalog("UD_Берта", 10).expect("search");
+        assert_eq!(rows.len(), 1, "the underscore must not match the dash");
+        assert_eq!(rows[0].name, "Банкетка UD_Берта БМ-4");
+
+        let rows = db.search_catalog("100%", 10).expect("search");
+        assert!(rows.is_empty(), "percent must not widen the match");
+
+        let _ = std::fs::remove_dir_all(&app_dir);
+    }
+
+    #[test]
+    fn doc_overrides_roundtrip_and_replace() {
+        let app_dir = temp_dir("doc-overrides");
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
+
+        db.set_doc_override("sha-1", "Дом 12|Статья", r#"{"status":"confirmed"}"#)
+            .expect("set");
+        db.set_doc_override("sha-1", "Дом 14|Статья", r#"{"status":"confirmed"}"#)
+            .expect("set");
+        db.set_doc_override("sha-2", "Дом 12|Статья", r#"{"status":"confirmed"}"#)
+            .expect("set");
+
+        let overrides = db.doc_overrides("sha-1").expect("list");
+        assert_eq!(overrides.len(), 2);
+        assert_eq!(overrides["Дом 12|Статья"], r#"{"status":"confirmed"}"#);
+
+        // Re-saving the same document replaces instead of duplicating.
+        db.set_doc_override(
+            "sha-1",
+            "Дом 12|Статья",
+            r#"{"status":"confirmed","qty":2}"#,
+        )
+        .expect("replace");
+        let overrides = db.doc_overrides("sha-1").expect("list");
+        assert_eq!(overrides.len(), 2);
+        assert!(overrides["Дом 12|Статья"].contains("\"qty\":2"));
+
+        // Overrides are scoped per report.
+        assert_eq!(db.doc_overrides("sha-2").expect("list").len(), 1);
+        assert!(db.doc_overrides("sha-404").expect("list").is_empty());
+
+        let _ = std::fs::remove_dir_all(&app_dir);
+    }
+
+    #[test]
+    fn stale_running_jobs_are_cancelled() {
+        let app_dir = temp_dir("stale-jobs");
+        let db = Db::open(&app_dir, Path::new("nonexistent-samples")).expect("db");
+        let running = db
+            .start_job("sha", "Дом 12|Статья", "report.xls", "Дом 12", "job.json")
+            .expect("start");
+        let done = db
+            .start_job("sha", "Дом 14|Статья", "report.xls", "Дом 14", "job2.json")
+            .expect("start");
+        db.finish_job(done, "success", 3, 1000, Some(true), "")
+            .expect("finish");
+
+        // A fresh `running` row may belong to a live run of another app
+        // instance: the sweep must leave it alone.
+        assert_eq!(db.cancel_stale_running_jobs().expect("sweep"), 0);
+        let fresh = db
+            .autopilot_jobs(10)
+            .expect("jobs")
+            .into_iter()
+            .find(|job| job.id == running)
+            .unwrap();
+        assert_eq!(fresh.status, "running");
+
+        // A crashed or closed app leaves the row `running` forever; once it
+        // is older than the grace window the sweep closes it out.
+        db.conn
+            .execute(
+                "UPDATE autopilot_jobs SET started_at = '2020-01-01T00:00:00+00:00' WHERE id = ?1",
+                params![running],
+            )
+            .expect("age the row");
+        assert_eq!(db.cancel_stale_running_jobs().expect("sweep"), 1);
+        assert_eq!(db.cancel_stale_running_jobs().expect("sweep again"), 0);
+        let jobs = db.autopilot_jobs(10).expect("jobs");
+        let stale = jobs.iter().find(|job| job.id == running).unwrap();
+        assert_eq!(stale.status, "cancelled");
+        assert_eq!(stale.error, "Прогон прерван (приложение закрыто)");
+        let finished = jobs.iter().find(|job| job.id == done).unwrap();
+        assert_eq!(finished.status, "success");
 
         let _ = std::fs::remove_dir_all(&app_dir);
     }

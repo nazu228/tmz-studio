@@ -40,6 +40,8 @@ fn main() {
             autopilot::autopilot_reports,
             autopilot::autopilot_reopen,
             autopilot::autopilot_set_manual,
+            autopilot::autopilot_save_doc,
+            autopilot::autopilot_reset_journal,
             autopilot::autopilot_kb_catalog,
             autopilot::autopilot_kb_articles,
             autopilot::autopilot_kb_house_groups,

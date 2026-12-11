@@ -23,9 +23,7 @@ use crate::model::{
     RowState,
 };
 use crate::policy::{normalized_text, reference_choice_matches, reference_query, ExpectedDocument};
-use crate::progress::{
-    expected_digest, Progress, ProgressSink, ReferenceIntent, ReferenceStage,
-};
+use crate::progress::{expected_digest, Progress, ProgressSink, ReferenceIntent, ReferenceStage};
 use crate::verify::{canonical_date, quantity_text, verify_document};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +79,9 @@ impl fmt::Display for EngineError {
         match self {
             EngineError::Policy(message) => write!(formatter, "Политика: {message}"),
             EngineError::NeedsHelp(message) => write!(formatter, "{message}"),
-            EngineError::Uncertain(message) => write!(formatter, "Неопределённый результат: {message}"),
+            EngineError::Uncertain(message) => {
+                write!(formatter, "Неопределённый результат: {message}")
+            }
             EngineError::Transient(message) => write!(formatter, "Временная ошибка UIA: {message}"),
         }
     }
@@ -348,7 +348,9 @@ impl<S: Screen> Engine<S> {
             loop {
                 self.ensure_not_cancelled(label)?;
                 let advanced = self.control.as_ref().is_some_and(|control| {
-                    control.advance.swap(false, std::sync::atomic::Ordering::SeqCst)
+                    control
+                        .advance
+                        .swap(false, std::sync::atomic::Ordering::SeqCst)
                 });
                 if advanced {
                     break;
@@ -514,7 +516,9 @@ impl<S: Screen> Engine<S> {
         }
         if self.owned_form.is_some() {
             return Err(EngineError::NeedsHelp(
-                "Форма создания закрыта или недоступна. Сессия не создаёт второй документ.".into(),
+                "Форма создания закрыта или недоступна. Сессия не создаёт второй документ. \
+Если черновик закрыт без сохранения — нажмите «Сбросить журнал» и запустите снова."
+                    .into(),
             ));
         }
         self.open_journal()?;
@@ -555,7 +559,10 @@ impl<S: Screen> Engine<S> {
             return Ok(());
         }
         if !self.observe(|screen| screen.materials_command_ready())?
-            && !self.progress.navigation_intents.contains(NavStep::Warehouse.key())
+            && !self
+                .progress
+                .navigation_intents
+                .contains(NavStep::Warehouse.key())
         {
             self.progress
                 .navigation_intents
@@ -606,7 +613,10 @@ impl<S: Screen> Engine<S> {
         }
         if self.owned_form.is_none() && !form.rows.is_empty() {
             return Err(EngineError::NeedsHelp(
-                "Начальная форма не пуста. Существующий документ не будет перезаписан.".into(),
+                "Начальная форма не пуста: в 1С остался черновик прошлого прогона. \
+Закройте его в 1С без сохранения и нажмите «Заполнить» ещё раз — существующий \
+документ не будет перезаписан."
+                    .into(),
             ));
         }
         let number = form.header.number.as_ref().ok_or_else(|| {
@@ -641,7 +651,9 @@ impl<S: Screen> Engine<S> {
                 EngineError::NeedsHelp(format!("Значение не прочитано; запись запрещена: {step}"))
             })?;
             if header_same(field, &current, &want) {
-                self.progress.fill_intents.insert(step.clone(), want.clone());
+                self.progress
+                    .fill_intents
+                    .insert(step.clone(), want.clone());
                 if field.is_reference() && !self.progress.resolved_references.contains(&step) {
                     header.set(
                         field,
@@ -659,7 +671,9 @@ impl<S: Screen> Engine<S> {
                     "Значение после предыдущего ввода не совпало: {step}. Исправьте его в 1С; повторная запись поверх ручных изменений запрещена."
                 )));
             }
-            self.progress.fill_intents.insert(step.clone(), want.clone());
+            self.progress
+                .fill_intents
+                .insert(step.clone(), want.clone());
             self.save()?;
             if field.is_reference() {
                 header.set(
@@ -740,7 +754,9 @@ impl<S: Screen> Engine<S> {
                     "Значение аналитики после предыдущего ввода не совпало: {step}. Исправьте его в 1С; повторная запись запрещена."
                 )));
             }
-            self.progress.fill_intents.insert(step.clone(), value.clone());
+            self.progress
+                .fill_intents
+                .insert(step.clone(), value.clone());
             self.save()?;
             self.resolve_reference(EditTarget::Costs(field), &step, &value)?;
             if field == HeaderField::Debit {
@@ -808,9 +824,7 @@ impl<S: Screen> Engine<S> {
     fn ensure_row(&mut self, index: usize) -> Result<(), EngineError> {
         let count = self
             .observe(|screen| screen.observe_row_count())?
-            .ok_or_else(|| {
-                EngineError::NeedsHelp("Не прочитан счётчик строк материалов".into())
-            })?;
+            .ok_or_else(|| EngineError::NeedsHelp("Не прочитан счётчик строк материалов".into()))?;
         if count > self.expected.items.len() || count < index {
             return Err(EngineError::NeedsHelp(
                 "Состав строк изменён. Нужна ручная проверка документа.".into(),
@@ -857,7 +871,9 @@ impl<S: Screen> Engine<S> {
             None if self.progress.resolved_references.contains(&step)
                 || matches!(stage, Some(ReferenceStage::Selected)) =>
             {
-                self.progress.fill_intents.insert(step.clone(), item.name.clone());
+                self.progress
+                    .fill_intents
+                    .insert(step.clone(), item.name.clone());
                 self.skipped.push(step);
                 self.save()?;
                 return Ok(());
@@ -876,7 +892,9 @@ impl<S: Screen> Engine<S> {
                     "Имеющееся название не доказывает уникальность номенклатуры: {step}. Требуется проверить точное соответствие в 1С."
                 )));
             }
-            self.progress.fill_intents.insert(step.clone(), item.name.clone());
+            self.progress
+                .fill_intents
+                .insert(step.clone(), item.name.clone());
             if selected {
                 self.progress.resolved_references.insert(step.clone());
             }
@@ -894,13 +912,18 @@ impl<S: Screen> Engine<S> {
                 "Неизвестен результат ввода номенклатуры; повтор запрещён: {step}"
             )));
         }
-        if matches!(stage, Some(ReferenceStage::Selecting | ReferenceStage::Selected)) {
+        if matches!(
+            stage,
+            Some(ReferenceStage::Selecting | ReferenceStage::Selected)
+        ) {
             return Err(EngineError::Uncertain(format!(
                 "Неизвестен результат выбора номенклатуры; повторное нажатие запрещено: {step}"
             )));
         }
         if stage.is_none() {
-            self.progress.fill_intents.insert(step.clone(), item.name.clone());
+            self.progress
+                .fill_intents
+                .insert(step.clone(), item.name.clone());
             self.save()?;
         }
         let actual = self.resolve_reference(
@@ -931,7 +954,9 @@ impl<S: Screen> Engine<S> {
         let current = match self.observe(|screen| screen.observe_cell(row, CellKey::Qty))? {
             Some(value) => value,
             None if self.progress.confirmed_qty.contains(&step) => {
-                self.progress.fill_intents.insert(step.clone(), item.qty.clone());
+                self.progress
+                    .fill_intents
+                    .insert(step.clone(), item.qty.clone());
                 self.skipped.push(step);
                 self.save()?;
                 return Ok(());
@@ -944,7 +969,9 @@ impl<S: Screen> Engine<S> {
             }
         };
         if qty_same(&current, &item.qty) {
-            self.progress.fill_intents.insert(step.clone(), item.qty.clone());
+            self.progress
+                .fill_intents
+                .insert(step.clone(), item.qty.clone());
             self.progress.confirmed_qty.insert(step.clone());
             self.skipped.push(step.clone());
             self.save()?;
@@ -955,7 +982,9 @@ impl<S: Screen> Engine<S> {
                 "Значение после предыдущего ввода не совпало: {step}. Исправьте его в 1С; повторная запись поверх ручных изменений запрещена."
             )));
         }
-        self.progress.fill_intents.insert(step.clone(), item.qty.clone());
+        self.progress
+            .fill_intents
+            .insert(step.clone(), item.qty.clone());
         self.save()?;
         let kind = self.screen.open_editor(EditTarget::Cell {
             row,
@@ -989,17 +1018,6 @@ impl<S: Screen> Engine<S> {
         self.save()?;
         self.written.push(step);
         Ok(())
-    }
-
-    fn observe_cell(&mut self, row: usize, key: CellKey) -> Result<String, EngineError> {
-        self.observe(|screen| screen.observe_cell(row, key))?
-            .ok_or_else(|| {
-                EngineError::NeedsHelp(format!(
-                    "Не найдена конкретная ячейка строки {}: {}",
-                    row + 1,
-                    key.label()
-                ))
-            })
     }
 
     /// Type the reference query once, choose the exact suggestion by clicking
@@ -1041,9 +1059,7 @@ impl<S: Screen> Engine<S> {
                         .as_deref()
                         .map(normalized_text)
                     {
-                        Some(value) => {
-                            value == normalized_text(&intent.query) || value.is_empty()
-                        }
+                        Some(value) => value == normalized_text(&intent.query) || value.is_empty(),
                         None => false,
                     };
                 }
@@ -1056,45 +1072,49 @@ impl<S: Screen> Engine<S> {
                 // selects all and types the corrected query over our text.
             } else {
                 match intent.stage {
-                ReferenceStage::Typing => {
-                    if let Some(editor) =
-                        self.observe(|screen| screen.observe_editor(target))?
-                    {
-                        let text = editor.value.as_deref().map(normalized_text).unwrap_or_default();
-                        if !text.is_empty() || !editor.focused {
-                            let _ = self.screen.discard_editor();
+                    ReferenceStage::Typing => {
+                        if let Some(editor) =
+                            self.observe(|screen| screen.observe_editor(target))?
+                        {
+                            let text = editor
+                                .value
+                                .as_deref()
+                                .map(normalized_text)
+                                .unwrap_or_default();
+                            if !text.is_empty() || !editor.focused {
+                                let _ = self.screen.discard_editor();
+                                return Err(EngineError::NeedsHelp(format!(
+                                "Результат ввода ссылки неизвестен: {step}. Проверьте поле в 1С."
+                            )));
+                            }
+                            resume = true;
+                        }
+                    }
+                    ReferenceStage::Typed => {
+                        let editor = self.observe(|screen| screen.observe_editor(target))?;
+                        let matches = editor.as_ref().is_some_and(|editor| {
+                            editor.focused
+                                && editor.value.as_deref().map(normalized_text).as_deref()
+                                    == Some(query.as_str())
+                        });
+                        if !matches {
                             return Err(EngineError::NeedsHelp(format!(
                                 "Результат ввода ссылки неизвестен: {step}. Проверьте поле в 1С."
                             )));
                         }
                         resume = true;
                     }
-                }
-                ReferenceStage::Typed => {
-                    let editor = self.observe(|screen| screen.observe_editor(target))?;
-                    let matches = editor.as_ref().is_some_and(|editor| {
-                        editor.focused
-                            && editor.value.as_deref().map(normalized_text).as_deref()
-                                == Some(query.as_str())
-                    });
-                    if !matches {
-                        return Err(EngineError::NeedsHelp(format!(
-                            "Результат ввода ссылки неизвестен: {step}. Проверьте поле в 1С."
-                        )));
-                    }
-                    resume = true;
-                }
-                ReferenceStage::Selecting => {
-                    return Err(EngineError::Uncertain(format!(
+                    ReferenceStage::Selecting => {
+                        return Err(EngineError::Uncertain(format!(
                         "Неизвестен результат выбора ссылки; повторное нажатие запрещено: {step}"
                     )))
+                    }
+                    ReferenceStage::Selected => {
+                        return Err(EngineError::NeedsHelp(format!(
+                            "Ссылка уже была выбрана, но значение не совпало: {step}"
+                        )))
+                    }
                 }
-                ReferenceStage::Selected => {
-                    return Err(EngineError::NeedsHelp(format!(
-                        "Ссылка уже была выбрана, но значение не совпало: {step}"
-                    )))
-                }
-            }
             }
         }
 
@@ -1127,7 +1147,10 @@ impl<S: Screen> Engine<S> {
         };
         if self.wait_candidate(step, value, inline_ms)?.is_none() {
             let _ = self.screen.expand_editor();
-            if self.wait_candidate(step, value, self.options.limits.suggestion_ms)?.is_none() {
+            if self
+                .wait_candidate(step, value, self.options.limits.suggestion_ms)?
+                .is_none()
+            {
                 let _ = self.screen.discard_editor();
                 return Err(EngineError::NeedsHelp(format!(
                     "Не найдена единственная подсказка: {step} → {value}"
@@ -1265,49 +1288,6 @@ impl<S: Screen> Engine<S> {
         Err(EngineError::NeedsHelp(message))
     }
 
-    /// After clicking the exact suggestion, the editor must already hold the
-    /// full reference value. Poll the editor (or the committed cell) before
-    /// sending the single commit key; a highlight alone is not a reference.
-    fn wait_editor_choice(
-        &mut self,
-        target: EditTarget,
-        value: &str,
-    ) -> Result<(), EngineError> {
-        let step = target.step();
-        let deadline = Instant::now() + Duration::from_millis(self.options.limits.value_ms);
-        loop {
-            let editor_matches = match self.screen.observe_editor(target) {
-                Ok(Some(state)) => state
-                    .value
-                    .as_deref()
-                    .map(|actual| target_same(target, actual, value))
-                    .unwrap_or(false),
-                Ok(None) => false,
-                Err(EngineError::Transient(_)) => false,
-                Err(other) => return Err(other),
-            };
-            if editor_matches {
-                return Ok(());
-            }
-            let cell_matches = match self.observe_target(target) {
-                Ok(Some(actual)) => target_same(target, &actual, value),
-                Ok(None) => false,
-                Err(EngineError::Transient(_)) => false,
-                Err(other) => return Err(other),
-            };
-            if cell_matches {
-                return Ok(());
-            }
-            if Instant::now() >= deadline {
-                let _ = self.screen.discard_editor();
-                return Err(EngineError::NeedsHelp(format!(
-                    "После выбора 1С не подтвердила полное значение ссылки: {step}"
-                )));
-            }
-            std::thread::sleep(Duration::from_millis(self.options.limits.poll_ms));
-        }
-    }
-
     fn observe_target(&mut self, target: EditTarget) -> Result<Option<String>, EngineError> {
         match target {
             EditTarget::Header(field) => {
@@ -1422,10 +1402,7 @@ fn summarize_failures(report: &Value) -> String {
         .map(|check| {
             format!(
                 "{} ({})",
-                check
-                    .get("field")
-                    .and_then(Value::as_str)
-                    .unwrap_or("поле"),
+                check.get("field").and_then(Value::as_str).unwrap_or("поле"),
                 check
                     .get("status")
                     .and_then(Value::as_str)
@@ -1563,7 +1540,12 @@ mod tests {
 
         fn observe_header(&mut self) -> Result<Option<HeaderValues>, EngineError> {
             self.log("observe_header");
-            Ok(self.data.borrow().form.as_ref().map(|form| form.header.clone()))
+            Ok(self
+                .data
+                .borrow()
+                .form
+                .as_ref()
+                .map(|form| form.header.clone()))
         }
 
         fn read_full_form(&mut self) -> Result<Option<FormState>, EngineError> {
@@ -1575,17 +1557,18 @@ mod tests {
             self.log("observe_row_count");
             if self.data.borrow().row_count_transient > 0 {
                 self.data.borrow_mut().row_count_transient -= 1;
-                return Err(EngineError::Transient("row counter temporarily empty".into()));
+                return Err(EngineError::Transient(
+                    "row counter temporarily empty".into(),
+                ));
             }
-            Ok(self
-                .data
-                .borrow()
-                .form
-                .as_ref()
-                .map(|form| form.rows.len()))
+            Ok(self.data.borrow().form.as_ref().map(|form| form.rows.len()))
         }
 
-        fn observe_cell(&mut self, row: usize, key: CellKey) -> Result<Option<String>, EngineError> {
+        fn observe_cell(
+            &mut self,
+            row: usize,
+            key: CellKey,
+        ) -> Result<Option<String>, EngineError> {
             self.log(format!("observe_cell:{row}:{}", key.key()));
             let data = self.data.borrow();
             // 1C auto-commits a qty cell on focus loss, so an open qty editor
@@ -1670,10 +1653,7 @@ mod tests {
         fn click_create(&mut self) -> Result<(), EngineError> {
             self.log("click_create");
             let id = self.data.borrow().next_form_id.clone();
-            self.data.borrow_mut().form = Some(FormState {
-                id,
-                ..empty_form()
-            });
+            self.data.borrow_mut().form = Some(FormState { id, ..empty_form() });
             Ok(())
         }
 
@@ -1682,8 +1662,14 @@ mod tests {
             let mut data = self.data.borrow_mut();
             let works = data.write_header_works;
             if let Some(form) = data.form.as_mut() {
-                form.header
-                    .set(field, Some(if works { value.into() } else { "Неверно".into() }));
+                form.header.set(
+                    field,
+                    Some(if works {
+                        value.into()
+                    } else {
+                        "Неверно".into()
+                    }),
+                );
             }
             Ok(())
         }
@@ -1720,10 +1706,10 @@ mod tests {
                 let data = self.data.borrow();
                 let form = data.form.as_ref().cloned().unwrap_or_else(empty_form);
                 match target {
-                    EditTarget::Header(field) => form.header.get(field).flatten().unwrap_or_default(),
-                    EditTarget::Costs(field) => {
-                        data.costs.get(&field).cloned().unwrap_or_default()
+                    EditTarget::Header(field) => {
+                        form.header.get(field).flatten().unwrap_or_default()
                     }
+                    EditTarget::Costs(field) => data.costs.get(&field).cloned().unwrap_or_default(),
                     EditTarget::Cell { row, key } => form
                         .rows
                         .get(row)
@@ -1733,9 +1719,8 @@ mod tests {
                 }
             };
             let kind = match target {
-                EditTarget::Header(HeaderField::Date) | EditTarget::Header(HeaderField::Comment) => {
-                    EditorKind::Edit
-                }
+                EditTarget::Header(HeaderField::Date)
+                | EditTarget::Header(HeaderField::Comment) => EditorKind::Edit,
                 EditTarget::Cell {
                     key: CellKey::Qty, ..
                 } if self.data.borrow().qty_edit => EditorKind::Edit,
@@ -1777,7 +1762,11 @@ mod tests {
             let Some(editor) = data.editor.take() else {
                 return Err(EngineError::NeedsHelp("Подсказка без редактора".into()));
             };
-            if !editor.candidates.iter().any(|item| item.runtime_id == candidate.runtime_id) {
+            if !editor
+                .candidates
+                .iter()
+                .any(|item| item.runtime_id == candidate.runtime_id)
+            {
                 return Err(EngineError::NeedsHelp("Подсказка исчезла".into()));
             }
             match editor.target {
@@ -1906,8 +1895,7 @@ mod tests {
             data.suggestions
                 .insert(value.into(), vec![value.to_string()]);
         }
-        data.suggestions
-            .insert("2001".into(), vec!["20.01".into()]);
+        data.suggestions.insert("2001".into(), vec!["20.01".into()]);
         data
     }
 
@@ -1939,7 +1927,11 @@ mod tests {
         data: FakeData,
         expected: ExpectedDocument,
         progress: Progress,
-    ) -> (Result<RunReport, EngineError>, Rc<RefCell<FakeData>>, Vec<String>) {
+    ) -> (
+        Result<RunReport, EngineError>,
+        Rc<RefCell<FakeData>>,
+        Vec<String>,
+    ) {
         run_with(
             data,
             expected,
@@ -1957,7 +1949,11 @@ mod tests {
         expected: ExpectedDocument,
         progress: Progress,
         options: RunOptions,
-    ) -> (Result<RunReport, EngineError>, Rc<RefCell<FakeData>>, Vec<String>) {
+    ) -> (
+        Result<RunReport, EngineError>,
+        Rc<RefCell<FakeData>>,
+        Vec<String>,
+    ) {
         let data = Rc::new(RefCell::new(data));
         let screen = FakeScreen {
             data: Rc::clone(&data),
@@ -1996,7 +1992,11 @@ mod tests {
 
     #[test]
     fn happy_path_navigates_creates_and_fills() {
-        let (result, data, log) = run(configure(FakeData::healthy()), expected(), Progress::default());
+        let (result, data, log) = run(
+            configure(FakeData::healthy()),
+            expected(),
+            Progress::default(),
+        );
         assert!(passes(&result));
         let report = result.unwrap();
         let data = data.borrow();
@@ -2059,7 +2059,11 @@ mod tests {
         // Live-proven trap: Tab after the last qty opens the account combo
         // and the open editor pins the table for the final read. The last
         // row must commit through the comment click instead.
-        let (result, data, log) = run(configure(FakeData::healthy()), expected(), Progress::default());
+        let (result, data, log) = run(
+            configure(FakeData::healthy()),
+            expected(),
+            Progress::default(),
+        );
         assert!(passes(&result));
         let data = data.borrow();
         let form = data.form.as_ref().unwrap();
@@ -2075,7 +2079,10 @@ mod tests {
             .unwrap_or_else(|| panic!("missing type:5: {events:?}"));
         assert!(comment > typed);
         assert_eq!(
-            events.iter().filter(|event| **event == "commit_via_comment").count(),
+            events
+                .iter()
+                .filter(|event| **event == "commit_via_comment")
+                .count(),
             1
         );
     }
@@ -2091,8 +2098,12 @@ mod tests {
             require_costs: false,
             control: Some(std::sync::Arc::clone(&control)),
         };
-        let (result, data, log) =
-            run_with(configure(FakeData::healthy()), expected(), Progress::default(), options);
+        let (result, data, log) = run_with(
+            configure(FakeData::healthy()),
+            expected(),
+            Progress::default(),
+            options,
+        );
         let error = match result {
             Err(EngineError::NeedsHelp(message)) => message,
             other => panic!("expected NeedsHelp, got {other:?}"),
@@ -2139,7 +2150,12 @@ mod tests {
         let mut progress = Progress::default();
         progress.form_id = Some(form.id.clone());
         progress.expected_digest = expected_digest(&expected());
-        for step in ["header.warehouse", "header.purpose", "row.0.name", "row.1.name"] {
+        for step in [
+            "header.warehouse",
+            "header.purpose",
+            "row.0.name",
+            "row.1.name",
+        ] {
             progress.resolved_references.insert(step.into());
         }
         let data = FakeData {
@@ -2185,7 +2201,12 @@ mod tests {
         let mut progress = Progress::default();
         progress.form_id = Some(form.id.clone());
         progress.expected_digest = expected_digest(&expected());
-        for step in ["header.warehouse", "header.purpose", "row.0.name", "row.1.name"] {
+        for step in [
+            "header.warehouse",
+            "header.purpose",
+            "row.0.name",
+            "row.1.name",
+        ] {
             progress.resolved_references.insert(step.into());
         }
         let data = FakeData {
@@ -2217,7 +2238,10 @@ mod tests {
         let (result, _, log) = run(data, expected(), progress);
         match result {
             Err(EngineError::Uncertain(message)) => {
-                assert!(message.contains("Повторное нажатие «Создать» запрещено"), "{message}")
+                assert!(
+                    message.contains("Повторное нажатие «Создать» запрещено"),
+                    "{message}"
+                )
             }
             other => panic!("expected Uncertain, got {other:?}"),
         }
@@ -2241,7 +2265,9 @@ mod tests {
             }
             other => panic!("expected NeedsHelp, got {other:?}"),
         }
-        assert!(!events(&log).iter().any(|event| event == "navigate:materials"));
+        assert!(!events(&log)
+            .iter()
+            .any(|event| event == "navigate:materials"));
     }
 
     #[test]
@@ -2254,7 +2280,9 @@ mod tests {
         let mut progress = Progress::default();
         progress.form_id = Some(form.id.clone());
         progress.expected_digest = expected_digest(&expected());
-        progress.resolved_references.insert("header.warehouse".into());
+        progress
+            .resolved_references
+            .insert("header.warehouse".into());
         progress.resolved_references.insert("header.purpose".into());
         let data = FakeData {
             form: Some(form),
@@ -2320,7 +2348,10 @@ mod tests {
         let (result, _, log) = run(data, expected(), Progress::default());
         match result {
             Err(EngineError::NeedsHelp(message)) => {
-                assert!(message.contains("не подтвердила введённое значение"), "{message}")
+                assert!(
+                    message.contains("не подтвердила введённое значение"),
+                    "{message}"
+                )
             }
             other => panic!("expected NeedsHelp, got {other:?}"),
         }
@@ -2383,12 +2414,18 @@ mod tests {
         let (result, _, log) = run(data, expected(), Progress::default());
         match result {
             Err(EngineError::Uncertain(message)) => {
-                assert!(message.contains("Повторное нажатие «Добавить» запрещено"), "{message}")
+                assert!(
+                    message.contains("Повторное нажатие «Добавить» запрещено"),
+                    "{message}"
+                )
             }
             other => panic!("expected Uncertain, got {other:?}"),
         }
         assert_eq!(
-            events(&log).iter().filter(|event| *event == "add_row").count(),
+            events(&log)
+                .iter()
+                .filter(|event| *event == "add_row")
+                .count(),
             1
         );
 
@@ -2400,7 +2437,9 @@ mod tests {
         progress.form_id = Some(form.id.clone());
         progress.expected_digest = expected_digest(&expected());
         progress.add_intents.insert(0);
-        progress.resolved_references.insert("header.warehouse".into());
+        progress
+            .resolved_references
+            .insert("header.warehouse".into());
         progress.resolved_references.insert("header.purpose".into());
         let data = FakeData {
             form: Some(form),
@@ -2410,7 +2449,10 @@ mod tests {
         let (result, _, log) = run(data, expected(), progress);
         match result {
             Err(EngineError::NeedsHelp(message)) => {
-                assert!(message.contains("Не подтверждено добавление строки"), "{message}")
+                assert!(
+                    message.contains("Не подтверждено добавление строки"),
+                    "{message}"
+                )
             }
             other => panic!("expected NeedsHelp, got {other:?}"),
         }
@@ -2512,7 +2554,10 @@ mod tests {
         let (result, _, _) = run(data, expected(), progress);
         match result {
             Err(EngineError::NeedsHelp(message)) => {
-                assert!(message.contains("Результат ввода ссылки неизвестен"), "{message}")
+                assert!(
+                    message.contains("Результат ввода ссылки неизвестен"),
+                    "{message}"
+                )
             }
             other => panic!("expected NeedsHelp, got {other:?}"),
         }

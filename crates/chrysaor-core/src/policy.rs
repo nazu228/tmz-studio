@@ -28,7 +28,8 @@ pub fn normalized_label(value: &str) -> String {
 /// without the unsaved marker.
 pub fn creation_form_title(value: &str) -> bool {
     let text = normalized_text(value);
-    let Some(rest) = text.strip_prefix("Расход материалов (создание)") else {
+    let Some(rest) = text.strip_prefix("Расход материалов (создание)")
+    else {
         return false;
     };
     rest.trim().is_empty() || rest.trim() == "*"
@@ -47,11 +48,9 @@ pub fn reference_choice_matches(label: &str, value: &str) -> bool {
         let pattern = regex::Regex::new(r"^(\d+)\s*\((\d+\.\d+)\)$").expect("account label");
         return pattern
             .captures(&label)
-            .map(|captures| {
-                captures[1] == value.replace('.', "") && &captures[2] == value.as_str()
-            })
+            .map(|captures| captures[1] == value.replace('.', "") && &captures[2] == value.as_str())
             .unwrap_or(false);
-        }
+    }
     let suffix = regex::Regex::new(r"^\((?:[A-Za-zА-Яа-яЁё]{1,8}-)?\d+(?:-\d+)*\)$")
         .expect("reference suffix");
     if !value.is_empty() && label.starts_with(&format!("{value} ")) {
@@ -146,8 +145,21 @@ const CONFIRMED_STATUSES: &[&str] = &["confirmed", "exact", "exact_1c", "learned
 
 impl ExpectedDocument {
     /// Port of `autopilot_core.expected_document` (raw report document).
+    ///
+    /// Two kinds of payload reach this gate:
+    /// - a freshly **parsed** report carries `status`/`needs_review`/
+    ///   `expense_article_status` flags from the parser, and the gate
+    ///   refuses anything the machine could not confirm (`attention`);
+    /// - an **operator-edited** document (the inline editor's «Сохранить»)
+    ///   is confirmed by definition: the editor rewrites those flags to
+    ///   `confirmed`/`false`/`confirmed` together with the edited fields, so
+    ///   the gate then checks substance only (non-empty fields, parseable
+    ///   date and quantities, confirmed item rows).
     pub fn from_report(doc: &Value) -> Result<Self, String> {
-        let status = doc.get("status").and_then(Value::as_str).unwrap_or_default();
+        let status = doc
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let needs_review = doc
             .get("needs_review")
             .and_then(Value::as_bool)
@@ -170,14 +182,15 @@ impl ExpectedDocument {
         let comment = first_value(doc, &["comment_1c", "house_name"]);
         let debit = {
             let value = field_value(doc, "account_debet");
-            if value.is_empty() { "20.01".into() } else { value }
+            if value.is_empty() {
+                "20.01".into()
+            } else {
+                value
+            }
         };
         let group = field_value(doc, "nomenclature_group_1c");
         let article = field_value(doc, "expense_article_1c");
-        let department = {
-            let value = field_value(doc, "department_1c");
-            if value.is_empty() { "Демо".into() } else { value }
-        };
+        let department = field_value(doc, "department_1c");
 
         let fields = ExpectedFields {
             date,
@@ -203,9 +216,7 @@ impl ExpectedDocument {
                 return Err(format!("Не заполнено: {label}"));
             }
         }
-        if canonical_date(&Value::String(fields.date.clone()))
-            == normalized_text(&fields.date)
-        {
+        if canonical_date(&Value::String(fields.date.clone())) == normalized_text(&fields.date) {
             return Err("Не распознана дата документа".into());
         }
 
@@ -232,9 +243,7 @@ impl ExpectedDocument {
             let name = field_value(item, "matched_1c");
             let unit = field_value(item, "unit");
             if name.is_empty() || unit.is_empty() {
-                return Err(
-                    "У строки нет подтверждённого материала или единицы измерения".into(),
-                );
+                return Err("У строки нет подтверждённого материала или единицы измерения".into());
             }
             let qty = quantity_text(&field_value(item, "qty"))?;
             let account = {
@@ -243,7 +252,11 @@ impl ExpectedDocument {
                     own
                 } else {
                     let credit = field_value(doc, "account_credit");
-                    if credit.is_empty() { "10.01".into() } else { credit }
+                    if credit.is_empty() {
+                        "10.01".into()
+                    } else {
+                        credit
+                    }
                 }
             };
             expected_items.push(ExpectedItem {
@@ -284,9 +297,7 @@ impl ExpectedDocument {
                 return Err(format!("Не заполнено: {label}"));
             }
         }
-        if canonical_date(&Value::String(fields.date.clone()))
-            == normalized_text(&fields.date)
-        {
+        if canonical_date(&Value::String(fields.date.clone())) == normalized_text(&fields.date) {
             return Err("Не распознана дата документа".into());
         }
         let items = value
@@ -302,14 +313,16 @@ impl ExpectedDocument {
             let name = field_value(item, "name");
             let unit = field_value(item, "unit");
             if name.is_empty() || unit.is_empty() {
-                return Err(
-                    "У строки нет подтверждённого материала или единицы измерения".into(),
-                );
+                return Err("У строки нет подтверждённого материала или единицы измерения".into());
             }
             let qty = quantity_text(&field_value(item, "qty"))?;
             let account = {
                 let own = field_value(item, "account");
-                if own.is_empty() { "10.01".into() } else { own }
+                if own.is_empty() {
+                    "10.01".into()
+                } else {
+                    own
+                }
             };
             expected_items.push(ExpectedItem {
                 name,
@@ -436,11 +449,6 @@ pub fn document_issues(doc: &Value) -> Vec<Issue> {
     let group = field_value(doc, "nomenclature_group_1c");
     let article = field_value(doc, "expense_article_1c");
     let department = first_value(doc, &["department_1c"]);
-    let department = if department.is_empty() {
-        "Демо".into()
-    } else {
-        department
-    };
     for (label, value) in [
         ("Дата", date.clone()),
         ("Склад", warehouse.clone()),
@@ -462,9 +470,7 @@ pub fn document_issues(doc: &Value) -> Vec<Issue> {
             );
         }
     }
-    if !date.is_empty()
-        && canonical_date(&Value::String(date.clone())) == normalized_text(&date)
-    {
+    if !date.is_empty() && canonical_date(&Value::String(date.clone())) == normalized_text(&date) {
         add(
             "invalid_date",
             "Дата",
@@ -484,7 +490,9 @@ pub fn document_issues(doc: &Value) -> Vec<Issue> {
             "article_unconfirmed",
             "Статья затрат",
             doc.get("raw_section").cloned().unwrap_or(Value::Null),
-            doc.get("expense_article_1c").cloned().unwrap_or(Value::Null),
+            doc.get("expense_article_1c")
+                .cloned()
+                .unwrap_or(Value::Null),
             "confirm_article",
             None,
         );
@@ -558,7 +566,10 @@ pub fn document_issues(doc: &Value) -> Vec<Issue> {
             );
         }
     }
-    let status = doc.get("status").and_then(Value::as_str).unwrap_or_default();
+    let status = doc
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let needs_review = doc
         .get("needs_review")
         .and_then(Value::as_bool)
@@ -606,7 +617,9 @@ mod tests {
         assert_eq!(normalized_label("Счёт затрат:"), "счет затрат");
         assert!(creation_form_title("Расход материалов (создание) *"));
         assert!(creation_form_title("Расход материалов (создание)"));
-        assert!(!creation_form_title("Расход материалов (Требования-накладные)"));
+        assert!(!creation_form_title(
+            "Расход материалов (Требования-накладные)"
+        ));
     }
 
     #[test]
@@ -702,5 +715,59 @@ mod tests {
             .find(|issue| issue.code == "missing_field")
             .unwrap();
         assert_eq!(issue.field, "Склад");
+    }
+
+    /// Regression (v1.4.4 field lock): a parsed «внимание» document could not
+    /// be saved from the inline editor — `from_report` rejected the payload
+    /// on the parser's own `status`/`needs_review` flags, which the editor
+    /// never rewrote, so the operator's fixes were silently discarded. The
+    /// editor now confirms the document by definition; the gate must accept
+    /// that payload as long as the substance is sound.
+    #[test]
+    fn operator_edited_attention_document_becomes_ready() {
+        let mut parsed = report();
+        parsed["status"] = json!("attention");
+        parsed["needs_review"] = json!(true);
+        parsed["items"][0]["status"] = json!("fuzzy");
+
+        // The exact payload `saveEdit` used to send (flags untouched):
+        // reproduces the v1.4.4 dead end.
+        let mut stale_payload = parsed.clone();
+        stale_payload["items"] = json!([{
+            "status": "confirmed",
+            "raw_name": "Леска 3,0мм",
+            "matched_1c": "Леска 3,0мм",
+            "qty": "2",
+            "unit": "шт",
+        }]);
+        assert!(ExpectedDocument::from_report(&stale_payload).is_err());
+
+        // The fixed editor payload: the document-level confirmation flags are
+        // rewritten together with the items.
+        let mut confirmed = stale_payload;
+        confirmed["status"] = json!("confirmed");
+        confirmed["needs_review"] = json!(false);
+        confirmed["expense_article_status"] = json!("confirmed");
+        let expected = ExpectedDocument::from_report(&confirmed)
+            .expect("operator-confirmed document is ready");
+        assert_eq!(expected.items[0].name, "Леска 3,0мм");
+        assert!(expected.fields.costs_complete());
+    }
+
+    /// An empty department must be a visible prerequisite, never a silent
+    /// «Демо» substitution that fails mid-run on a live 1C base.
+    #[test]
+    fn empty_department_is_rejected_not_defaulted() {
+        let mut doc = report();
+        doc["department_1c"] = json!("");
+        assert_eq!(
+            ExpectedDocument::from_report(&doc).unwrap_err(),
+            "Не заполнено: Подразделение"
+        );
+        let issue = document_issues(&doc)
+            .into_iter()
+            .find(|issue| issue.code == "missing_field" && issue.field == "Подразделение")
+            .expect("missing department is reported");
+        assert_eq!(issue.action, "correct_report");
     }
 }

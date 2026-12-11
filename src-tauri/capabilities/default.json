@@ -23,6 +23,8 @@
     "allow-autopilot-reports",
     "allow-autopilot-reopen",
     "allow-autopilot-set-manual",
+    "allow-autopilot-save-doc",
+    "allow-autopilot-reset-journal",
     "allow-autopilot-kb-catalog",
     "allow-autopilot-kb-articles",
     "allow-autopilot-kb-house-groups",

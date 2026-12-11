@@ -47,11 +47,12 @@ import {
   pickCatalogFile,
   pickReportFile,
   reopenReport,
+  resetJournal,
   runAutopilot,
+  saveDocReport,
   setManualMark,
   setWindowTitle,
   type SavedReport,
-  validateReport,
 } from './ipc'
 
 interface Profile {
@@ -99,6 +100,7 @@ interface ReportItem {
   matched_1c: string
   qty: string
   unit: string
+  account: string
 }
 
 function reportItems(report: unknown): ReportItem[] {
@@ -113,6 +115,7 @@ function reportItems(report: unknown): ReportItem[] {
       matched_1c: matched,
       qty: String(value.qty ?? ''),
       unit: String(value.unit ?? ''),
+      account: String(value.account ?? ''),
     }
   })
 }
@@ -122,7 +125,7 @@ function reportText(report: unknown, key: string): string {
   return typeof value === 'string' ? value : ''
 }
 
-type EditItem = { name: string; qty: string; unit: string }
+type EditItem = { name: string; qty: string; unit: string; account: string }
 
 /**
  * Material name input with a live catalog search: the operator types a
@@ -196,6 +199,26 @@ function MaterialInput({
       )}
     </span>
   )
+}
+
+/** Human hints for the machine action codes of `document_issues`. */
+const ISSUE_HINTS: Record<string, string> = {
+  correct_report: 'исправьте значение в редакторе документа',
+  confirm_article: 'подтвердите статью затрат в редакторе документа',
+  match_material: 'выберите точную номенклатуру 1С в редакторе документа',
+  reload_report: 'повторно загрузите отчёт',
+}
+
+/** Row of a name mismatch check: machine key `row.N.name` first, the human
+ *  label «Строка N: Номенклатура» as the fallback for older payloads. */
+const ROW_NAME_KEY = /^row\.(\d+)\.name$/
+const ROW_NAME_LABEL = /^Строка (\d+): Номенклатура$/
+function rowNameIndex(check: AutopilotVerifyCheck): number | null {
+  const byKey = ROW_NAME_KEY.exec(check.key ?? '')
+  if (byKey) return Number(byKey[1]) - 1
+  const byLabel = ROW_NAME_LABEL.exec(check.field ?? '')
+  if (byLabel) return Number(byLabel[1]) - 1
+  return null
 }
 
 function nextAction(progress: AutopilotProgress | null, rows: number): string {
@@ -272,14 +295,18 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
 
   useEffect(() => {
     if (!running) return
+    let unlisten: (() => void) | null = null
     let closed = false
     void onProgress((event) => {
       if (!closed) setProgress(event)
-    }).then((unlisten) => {
-      if (closed) unlisten()
-      else return () => { closed = true; unlisten() }
+    }).then((fn) => {
+      if (closed) fn()
+      else unlisten = fn
     })
-    return () => { closed = true }
+    return () => {
+      closed = true
+      unlisten?.()
+    }
   }, [running])
 
   const refreshTargets = useCallback(() => {
@@ -480,20 +507,23 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   }
 
   const teachCheck = async (doc: AutopilotDocument, check: AutopilotVerifyCheck) => {
-    const match = /^row\.(\d+)\.name$/.exec(check.field ?? '')
-    if (!match) {
+    const row = rowNameIndex(check)
+    if (row === null) {
       setKbNotice('Запомнить можно только расхождение строки материала.')
       return
     }
-    const item = reportItems(doc.report)[Number(match[1])]
+    const item = reportItems(doc.report)[row]
     if (!item) {
       setKbNotice('Строка не найдена в отчёте.')
       return
     }
     const actual = String(check.actual ?? item.matched_1c)
+    // The taught mapping must keep the row's own account; a hardcoded
+    // '10.01' would silently write a wrong account for costed materials.
+    const account = item.account || reportText(doc.report, 'account_credit') || '10.01'
     setKbBusy(true)
     try {
-      await kbTeach(item.raw_name, actual, doc.warehouse, item.unit, '10.01')
+      await kbTeach(item.raw_name, actual, doc.warehouse, item.unit, account)
       setKbNotice(`Запомнено: ${item.raw_name} → ${actual}. Применится при следующем разборе.`)
       loadKbMaterials()
     } catch (error) {
@@ -513,7 +543,8 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
       applyQueue(parsed)
       refreshReports()
     } catch (error) {
-      setQueue(null)
+      // A failed upload must not destroy the queue the operator is working
+      // on; the notice explains what went wrong with the new file.
       setNotice(String(error))
     } finally {
       setParsing(false)
@@ -525,7 +556,7 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
       setParsing(true)
       setNotice('')
       try {
-        const parsed = await reopenReport(report.report_id, profile.department)
+        const parsed = await reopenReport(report.report_id, profile.department, profile.warehouse)
         applyQueue(parsed)
         refreshReports()
       } catch (error) {
@@ -534,7 +565,7 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
         setParsing(false)
       }
     },
-    [profile.department, applyQueue, refreshReports],
+    [profile.department, profile.warehouse, applyQueue, refreshReports],
   )
 
   const togglePause = useCallback(async () => {
@@ -609,16 +640,25 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
   }, [])
 
   const addItem = useCallback(() => {
-    setEditItems((current) => [...current, { name: '', qty: '1', unit: 'шт' }])
+    setEditItems((current) => [...current, { name: '', qty: '1', unit: 'шт', account: '' }])
   }, [])
 
   const saveEdit = useCallback(
     async (doc: AutopilotDocument) => {
+      if (!queue) return
       const updatedItems = editItems
         .map((item) => ({ ...item, name: item.name.trim() }))
         .filter((item) => item.name !== '')
+      // The operator's «Сохранить» IS the confirmation: every field below was
+      // either picked from the live 1C catalog or deliberately typed. The
+      // payload must say so, or the engine's gate rejects exactly the
+      // documents that needed editing (the v1.4.4 dead end: «Сначала
+      // подтвердите все сопоставления в отчёте»).
       const updated = {
         ...(typeof doc.report === 'object' && doc.report !== null ? doc.report : {}),
+        status: 'confirmed',
+        needs_review: false,
+        expense_article_status: 'confirmed',
         nomenclature_group_1c: editGroup.trim(),
         expense_article_1c: editArticle.trim(),
         purpose_1c: editPurpose.trim(),
@@ -628,35 +668,48 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
           matched_1c: item.name,
           qty: item.qty.trim(),
           unit: item.unit.trim() || 'шт',
+          // Keep the row's own account so a costed material is not silently
+          // re-accounted from the document default on save.
+          account: item.account,
         })),
       }
       setEditBusy(true)
       try {
-        const check = await validateReport(updated)
-        if (!check.ready) {
-          setEditError(check.error ?? 'Документ не прошёл проверку')
-          return
-        }
-        await kbSetHouseGroup(doc.warehouse, doc.house, editGroup.trim()).catch(() => undefined)
+        // One backend call validates with the engine's own gate, persists
+        // the edit (it survives a reopen of this report) and returns the
+        // re-keyed journal path so a resume never mixes two payloads.
+        const saved = await saveDocReport(queue.report_id, updated)
         setQueue((current) => {
           if (!current) return current
           const documents = current.documents.map((item) =>
             item.doc_index === doc.doc_index
               ? {
                   ...item,
+                  // doc_key stays the PARSED document identity (house +
+                  // article): manual marks are keyed by it. The saved edit is
+                  // found on reopen by house + raw section on the backend.
                   report: updated,
                   group: editGroup.trim(),
                   article: editArticle.trim(),
                   items_count: updatedItems.length,
                   ready: true,
                   issues: [],
+                  journal: saved.journal,
                 }
               : item,
           )
           const ready = documents.filter((item) => item.ready).length
           return { ...current, documents, ready, attention: documents.length - ready }
         })
-        setNotice(`Документ «${doc.house}» обновлён`)
+        // The house-group rule is a convenience for future parses; a failure
+        // must be visible instead of silently reverting the group later.
+        let ruleWarning = ''
+        try {
+          await kbSetHouseGroup(doc.warehouse, doc.house, editGroup.trim())
+        } catch (error) {
+          ruleWarning = `; правило «дом → группа» не сохранено: ${String(error)}`
+        }
+        setNotice(`Документ «${doc.house}» обновлён${ruleWarning}`)
         setExpanded((current) => ({ ...current, [doc.doc_index]: false }))
         setEditError('')
       } catch (error) {
@@ -665,7 +718,7 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
         setEditBusy(false)
       }
     },
-    [editGroup, editArticle, editPurpose, editItems],
+    [queue, editGroup, editArticle, editPurpose, editItems],
   )
 
   const runDocument = useCallback(async (doc: AutopilotDocument): Promise<AutopilotOutcome | null> => {
@@ -701,6 +754,27 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
       refreshJobs()
     }
   }, [hwnd, queue, refreshJobs])
+
+  /** Forget the previous run's journal and retry the document from scratch.
+   *  The engine still refuses a non-empty draft, so this can only start a new
+   *  document after the operator closed the old one without saving. */
+  const resetAndRetry = useCallback(
+    async (doc: AutopilotDocument) => {
+      try {
+        await resetJournal(doc.journal)
+      } catch (error) {
+        setNotice(String(error))
+        return
+      }
+      setResults((current) => {
+        const next = { ...current }
+        delete next[doc.doc_index]
+        return next
+      })
+      await runDocument(doc)
+    },
+    [runDocument],
+  )
 
   const runReadyQueue = useCallback(async () => {
     if (!queue) return
@@ -812,8 +886,8 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
             {parsing ? 'Читаю отчёт…' : '📂 Выбрать отчёт'}
           </button>
           {queue && (
-            <span className="ap-queue-meta">
-              {queue.filename} · готово {queue.ready} / внимание {queue.attention}
+            <span className="ap-queue-meta" title="Склад, которым keyed текущая очередь">
+              {queue.warehouse} · {queue.filename} · готово {queue.ready} / внимание {queue.attention}
             </span>
           )}
         </div>
@@ -1087,7 +1161,20 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                       </div>
                     )}
                     {outcome && !outcome.success && outcome.error && (
-                      <p className="ap-doc-error">{outcome.error}</p>
+                      <div className="ap-doc-error-block">
+                        <p className="ap-doc-error">{outcome.error}</p>
+                        {doc.journal && (
+                          <button
+                            type="button"
+                            className="ap-btn ap-btn-mini"
+                            disabled={running !== null}
+                            onClick={() => void resetAndRetry(doc)}
+                            title="Закрыть черновик в 1С без сохранения, затем сбросить журнал и заполнить заново"
+                          >
+                            ↺ Сбросить журнал и заполнить заново
+                          </button>
+                        )}
+                      </div>
                     )}
                     {outcome?.verify?.checks && outcome.verify.checks.length > 0 && (
                       <details className="ap-checks">
@@ -1113,9 +1200,7 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                                 <td>{check.expected !== undefined ? String(check.expected) : ''}</td>
                                 <td>
                                   {check.actual !== undefined ? String(check.actual) : ''}
-                                  {check.status !== 'ok'
-                                    && check.field?.startsWith('row.')
-                                    && check.field?.endsWith('.name') && (
+                                  {check.status !== 'ok' && rowNameIndex(check) !== null && (
                                       <button
                                         type="button"
                                         className="ap-btn ap-btn-mini"
@@ -1136,7 +1221,9 @@ export function AutopilotConsole({ onClose, embedded = false, standalone = false
                     {!doc.ready && doc.issues.length > 0 && (
                       <ul className="ap-issues">
                         {doc.issues.slice(0, 4).map((issue, index) => (
-                          <li key={index}>{issue.code}: {issue.action}</li>
+                          <li key={index}>
+                            {issue.field}: {ISSUE_HINTS[issue.action] ?? issue.action}
+                          </li>
                         ))}
                       </ul>
                     )}
