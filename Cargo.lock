@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "chrysaor-tauri"
-version = "1.4.4"
+version = "1.5.4"
 dependencies = [
  "chrono",
  "chrysaor-core",

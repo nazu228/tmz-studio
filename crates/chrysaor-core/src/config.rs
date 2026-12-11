@@ -9,8 +9,8 @@ use serde_json::{Map, Value};
 use std::path::PathBuf;
 use std::sync::RwLock;
 
-pub const APP_VERSION: &str = "1.4.4";
-pub const RELEASE_DATE: &str = "30 ноября 2026";
+pub const APP_VERSION: &str = "1.5.4";
+pub const RELEASE_DATE: &str = "11 декабря 2026";
 
 pub const MONTHS: [&str; 12] = [
     "Январь",
